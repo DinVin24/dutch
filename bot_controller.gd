@@ -91,8 +91,13 @@ func _on_game_state_changed(new_state: int) -> void:
 		_execute_initial_peek()
 		return
 
-	var idx: int = gm.current_player_index
-	if not _is_bot(idx): return
+	var idx: int
+	if new_state == GameManager.GameState.TURN_PEEK_ABILITY or new_state == GameManager.GameState.TURN_SWAP_ABILITY:
+		idx = gm.active_ability_player
+	else:
+		idx = gm.current_player_index
+	if not _is_bot(idx):
+		return
 
 	match new_state:
 		GameManager.GameState.TURN_RESOLVE_DRAWN:
@@ -108,12 +113,21 @@ func _on_game_state_changed(new_state: int) -> void:
 
 ## Rule 2: Mandatory draw at the start of a bot's turn.
 func _on_turn_started(bot_idx: int) -> void:
-	if not _should_run_bots(): return
-	if not _is_bot(bot_idx): return
-	await _wait(1.5)
-	if gm.current_state != GameManager.GameState.TURN_START_DRAW: return
-	if gm.current_player_index != bot_idx: return
-	gm.player_draw_card.rpc()
+	if not _should_run_bots():
+		return
+	if not _is_bot(bot_idx):
+		return
+	if gm.players_info[bot_idx].money >= 50:
+		await _wait(0.5)
+		gm.buy_ability(bot_idx)
+		await _wait(1.0)
+	await _wait(1.0)
+	if not gm.can_player_draw(bot_idx):
+		return
+	if multiplayer.multiplayer_peer != null:
+		gm.player_draw_card.rpc()
+	else:
+		gm.player_draw_card()
 
 ## Rule 1: Constant jump-in monitoring — fires every time any card is discarded.
 func _on_card_discarded(_discarder_idx: int, card_data: CardData) -> void:
@@ -142,11 +156,17 @@ func _on_memory_shift_required(target_player_idx: int, removed_card_idx: int) ->
 func _try_jump_ins(card_data: CardData) -> void:
 	if not _should_run_bots(): return
 	await _wait(0.5)
-	if gm.current_state != GameManager.GameState.TURN_END_CHOICE: return
+	# Bots only auto-jump after the mandatory draw window has closed.
+	if gm.current_state != GameManager.GameState.TURN_END_CHOICE:
+		return
 
 	for bot_idx in range(0, gm.num_players):
-		if not _is_bot(bot_idx): continue
-		if gm.current_state != GameManager.GameState.TURN_END_CHOICE: break
+		if not _is_bot(bot_idx):
+			continue
+		if not gm.can_player_start_jump_in(bot_idx):
+			continue
+		if gm.current_state != GameManager.GameState.TURN_END_CHOICE:
+			break
 		
 		var match_idx := -1
 		for c_idx in _mem(bot_idx):
@@ -157,8 +177,10 @@ func _try_jump_ins(card_data: CardData) -> void:
 
 		if match_idx != -1:
 			await _wait(0.3)
-			if gm.current_state != GameManager.GameState.TURN_END_CHOICE: break
-			if match_idx >= gm.players_info[bot_idx].hand.size(): break
+			if not gm.can_player_start_jump_in(bot_idx):
+				continue
+			if match_idx >= gm.players_info[bot_idx].hand.size():
+				continue
 			var jumped_card: CardData = _mem(bot_idx)[match_idx]
 			var top_card: CardData = gm.deck_manager.discard_pile[-1] if gm.deck_manager.discard_pile.size() > 0 else null
 			var over_str: String = top_card.display_name() if top_card != null else "?"
@@ -199,8 +221,7 @@ func _execute_initial_peek() -> void:
 ## RESOLVE DRAWN: compare drawn card against worst effective card and decide.
 func _execute_resolve_drawn(bot_idx: int) -> void:
 	await _wait(1.5)
-	if gm.current_state != GameManager.GameState.TURN_RESOLVE_DRAWN: return
-	if gm.current_player_index != bot_idx: return
+	if not gm.can_player_discard_drawn_card(bot_idx): return
 
 	var drawn: CardData = gm.drawn_card_data
 	if drawn == null: return
@@ -208,7 +229,10 @@ func _execute_resolve_drawn(bot_idx: int) -> void:
 
 	var worst_idx := _worst_card_idx(bot_idx)
 	if worst_idx == -1:
-		gm.player_discard_drawn_card()
+		if multiplayer.multiplayer_peer != null:
+			gm.player_discard_drawn_card.rpc()
+		else:
+			gm.player_discard_drawn_card()
 		return
 
 	var worst_val := _effective_value(bot_idx, worst_idx)
@@ -223,19 +247,24 @@ func _execute_resolve_drawn(bot_idx: int) -> void:
 		print("%s\nDrew %s\nDiscarded %s for %s" % [
 			summary, drawn.display_name(), card_name, drawn.display_name()])
 		gm.bot_action.emit("Player %d drew %s. Discarded %s." % [bot_idx, drawn.display_name(), card_name])
-		gm.player_swap_drawn_card.rpc(worst_idx)
+		if multiplayer.multiplayer_peer != null:
+			gm.player_swap_drawn_card.rpc(worst_idx)
+		else:
+			gm.player_swap_drawn_card(worst_idx)
 	else:
 		# Drawn card is no better — just discard it
 		var summary := _hand_summary(bot_idx)
 		print("%s\nDrew %s\nDiscarded %s" % [summary, drawn.display_name(), drawn.display_name()])
 		gm.bot_action.emit("Player %d drew %s. Discarded %s." % [bot_idx, drawn.display_name(), drawn.display_name()])
-		gm.player_discard_drawn_card()
+		if multiplayer.multiplayer_peer != null:
+			gm.player_discard_drawn_card.rpc()
+		else:
+			gm.player_discard_drawn_card()
 
 ## QUEEN ABILITY: learn an unknown own card first; otherwise learn any card on the board.
 func _execute_queen_peek(bot_idx: int) -> void:
 	await _wait(1.0)
-	if gm.current_state != GameManager.GameState.TURN_PEEK_ABILITY: return
-	if gm.current_player_index != bot_idx: return
+	if not gm.can_player_complete_peek_ability(bot_idx): return
 
 	# Priority: own unknown card
 	var own_unknowns := []
@@ -272,8 +301,7 @@ func _execute_queen_peek(bot_idx: int) -> void:
 ## JACK ABILITY: swap 2 random cards from any two different opponent slots.
 func _execute_jack_swap(bot_idx: int) -> void:
 	await _wait(1.5)
-	if gm.current_state != GameManager.GameState.TURN_SWAP_ABILITY: return
-	if gm.current_player_index != bot_idx: return
+	if not gm.can_player_complete_swap_ability(bot_idx): return
 
 	gm.bot_action.emit("Player %d used a Jack." % bot_idx)
 
@@ -285,7 +313,11 @@ func _execute_jack_swap(bot_idx: int) -> void:
 			slots.append({"p": p, "c": c})
 
 	if slots.size() < 2:
-		gm.complete_swap_ability.rpc(0, 0, 0, 0)  # Failsafe edge case
+		gm.bot_action.emit("Player %d used a Jack, but no valid swap was available." % bot_idx)
+		if multiplayer.multiplayer_peer != null:
+			gm.complete_swap_ability.rpc(-1, -1, -1, -1)
+		else:
+			gm.complete_swap_ability(-1, -1, -1, -1)
 		return
 
 	slots.shuffle()
@@ -298,14 +330,38 @@ func _execute_jack_swap(bot_idx: int) -> void:
 	if s2 == null: s2 = slots[1]  # fallback: same player, different card
 
 	_update_memory_on_swap(bot_idx, s1.p, s1.c, s2.p, s2.c)
-	gm.complete_swap_ability.rpc(s1.p, s1.c, s2.p, s2.c)
+	if multiplayer.multiplayer_peer != null:
+		gm.complete_swap_ability.rpc(s1.p, s1.c, s2.p, s2.c)
+	else:
+		gm.complete_swap_ability(s1.p, s1.c, s2.p, s2.c)
 
-## END CHOICE: call Dutch if all cards are known and score < 7; otherwise end turn.
+## END CHOICE: call Dutch if all cards are known and score < 7.
+## Also proactively use abilities if I have them.
 func _execute_end_choice(bot_idx: int) -> void:
 	await _wait(0.9)
-	if gm.current_state != GameManager.GameState.TURN_END_CHOICE: return
-	if gm.current_player_index != bot_idx: return
+	if not gm.can_player_end_turn(bot_idx): return
 
+	# 1. Use Abilities first
+	var pool: Array = gm.players_info[bot_idx].abilities
+	if not pool.is_empty():
+		var ab = pool[0] # Just use the first one for now
+		
+		var should_use = true
+		if ab == "polarity_shift":
+			should_use = _should_flip_polarity(bot_idx)
+			
+		if should_use:
+			var target = _get_best_target_for(bot_idx, ab)
+			print("Bot ", bot_idx, " using ability: ", ab, " on target ", target)
+			if gm.play_ability(bot_idx, ab, target):
+				await gm.ability_finished # Wait for it to complete
+			
+			await _wait(0.5)
+			if gm.current_state != GameManager.GameState.TURN_END_CHOICE: return
+		else:
+			print("Bot ", bot_idx, " holding polarity_shift for later.")
+		
+	# 2. Dutch Logic
 	var hand_size: int = gm.players_info[bot_idx].hand.size()
 	var all_known := true
 	for i in range(hand_size):
@@ -316,19 +372,94 @@ func _execute_end_choice(bot_idx: int) -> void:
 	if all_known and hand_size > 0:
 		var score := 0
 		for c in _mem(bot_idx).values(): score += c.point_value
-		if score < 7 and gm.dutch_caller_index == -1 and gm.players_info[bot_idx].can_call_dutch:
+		if score < 7 and gm.can_player_call_dutch(bot_idx):
 			gm.bot_action.emit("Player %d calls DUTCH! (score: %d)" % [bot_idx, score])
-			gm.call_dutch.rpc(bot_idx)
+			if multiplayer.multiplayer_peer != null:
+				gm.call_dutch.rpc(bot_idx)
+			else:
+				gm.call_dutch(bot_idx)
 			return
 
-	gm.end_turn.rpc()
+	if multiplayer.multiplayer_peer != null:
+		gm.end_turn.rpc()
+	else:
+		gm.end_turn()
+
+func _get_best_target_for(bot_idx: int, ab: String) -> int:
+	match ab:
+		"refuel", "trim_off", "perfect_match", "half_off":
+			return bot_idx # Self-benefit
+		"bottoms_up", "boulder", "jumpscare", "inflation", "shuffle":
+			return _get_leading_opponent_idx(bot_idx)
+		"skip":
+			# Target next player
+			return (bot_idx + gm.turn_direction + gm.num_players) % gm.num_players
+		"polarity_shift":
+			return bot_idx # Target self or doesn't matter (global)
+	return -1
+
+func _should_flip_polarity(bot_idx: int) -> bool:
+	# Calculate average score of all alive players (using our memory)
+	var total_estimated_score = 0
+	var count = 0
+	var bot_score = 0
+	
+	for i in range(gm.num_players):
+		if gm.players_info[i].is_eliminated: continue
+		
+		var est = 0
+		var memories = gm.players_info[bot_idx].bot_memory.get(i, {})
+		for c_idx in range(gm.players_info[i].hand.size()):
+			if memories.has(c_idx):
+				est += memories[c_idx].point_value
+			else:
+				est += 7
+		
+		total_estimated_score += est
+		count += 1
+		if i == bot_idx: bot_score = est
+		
+	if count <= 1: return false
+	var avg = total_estimated_score / float(count)
+	
+	# If Lowest Wins is active, flip if I'm ABOVE average (bad)
+	if gm.win_condition_lowest_wins:
+		return bot_score > avg
+	else:
+		# If Highest Wins is active, flip if I'm BELOW average (bad)
+		return bot_score < avg
+
+func _get_leading_opponent_idx(bot_idx: int) -> int:
+	var best_p = -1
+	var min_score = 1000
+	
+	for i in range(gm.num_players):
+		if i == bot_idx or gm.players_info[i].is_eliminated: continue
+		
+		# We estimate their score based on what we've memorized
+		var estimated_score = 0
+		var memories = gm.players_info[bot_idx].bot_memory.get(i, {})
+		for c_idx in range(gm.players_info[i].hand.size()):
+			if memories.has(c_idx):
+				estimated_score += memories[c_idx].point_value
+			else:
+				estimated_score += 7 # Assume average value for unknown cards
+		
+		if estimated_score < min_score:
+			min_score = estimated_score
+			best_p = i
+			
+	return best_p if best_p != -1 else 0
 
 ## CONFIRM DUTCH: bot always confirms.
 func _execute_confirm_dutch(bot_idx: int) -> void:
 	await _wait(1.5)
-	if gm.current_state != GameManager.GameState.TURN_CONFIRM_DUTCH: return
-	if gm.current_player_index != bot_idx: return
-	gm.confirm_dutch.rpc()
+	if not gm.can_player_confirm_dutch(bot_idx):
+		return
+	if multiplayer.multiplayer_peer != null:
+		gm.confirm_dutch.rpc()
+	else:
+		gm.confirm_dutch()
 
 # ─── Memory Utility ───────────────────────────────────────────
 

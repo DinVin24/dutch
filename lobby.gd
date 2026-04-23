@@ -7,17 +7,25 @@ extends Control
 @onready var player_list = $CenterContainer/RoomPanel/PlayerList
 @onready var start_button = $CenterContainer/RoomPanel/StartButton
 
+var _dedicated_autostart_done: bool = false
+
 func _ready() -> void:
-	# Hide room panel initially
-	setup_panel.show()
-	room_panel.hide()
-	
 	NetworkManager.lobby_roster_updated.connect(_update_lobby_ui)
 	NetworkManager.connected_to_server.connect(_on_connected_ok)
 	NetworkManager.connection_failed.connect(_on_connection_fail)
 	GameManager.play_menu_music()
+	if NetworkManager.peer != null and multiplayer.multiplayer_peer != null:
+		setup_panel.hide()
+		room_panel.show()
+		_update_lobby_ui()
+	else:
+		setup_panel.show()
+		room_panel.hide()
 
 func _on_host_pressed() -> void:
+	if NetworkManager.peer != null and multiplayer.multiplayer_peer != null:
+		_transition_to_room()
+		return
 	var err = NetworkManager.host_game()
 	if err == OK:
 		_transition_to_room()
@@ -66,6 +74,20 @@ func _update_lobby_ui() -> void:
 		# start_button.disabled = NetworkManager.players.size() < 4
 	else:
 		start_button.hide()
+	_maybe_autostart_dedicated()
+
+func _maybe_autostart_dedicated() -> void:
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	if not ("--dedicated-autostart" in args):
+		return
+	if _dedicated_autostart_done or not multiplayer.is_server():
+		return
+	if NetworkManager.players.size() >= NetworkManager.MAX_CLIENTS:
+		_dedicated_autostart_done = true
+		rpc("start_game_rpc")
+
+func _process(_delta: float) -> void:
+	_maybe_autostart_dedicated()
 
 func _on_start_game_pressed() -> void:
 	if multiplayer.is_server():

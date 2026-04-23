@@ -3,6 +3,7 @@ extends Node
 const DEFAULT_PORT = 8910
 const MAX_CLIENTS = 4
 
+var listen_port: int = DEFAULT_PORT
 var peer: ENetMultiplayerPeer = null
 
 signal player_connected(id: int)
@@ -22,9 +23,17 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 
+func override_port(p: int) -> void:
+	listen_port = clampi(p, 1024, 65535)
+
+
+func get_listen_port() -> int:
+	return listen_port
+
+
 func host_game() -> Error:
 	peer = ENetMultiplayerPeer.new()
-	var error = peer.create_server(DEFAULT_PORT, MAX_CLIENTS)
+	var error = peer.create_server(listen_port, MAX_CLIENTS)
 	if error != OK:
 		return error
 		
@@ -39,7 +48,7 @@ func join_game(address: String) -> Error:
 	peer = ENetMultiplayerPeer.new()
 	if address.is_empty():
 		address = "127.0.0.1" # Default to localhost
-	var error = peer.create_client(address, DEFAULT_PORT)
+	var error = peer.create_client(address, listen_port)
 	if error != OK:
 		return error
 		

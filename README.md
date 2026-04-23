@@ -1,43 +1,50 @@
 # Dutch
 
-## Setup
-- Each player is dealt 4 cards face down.
-- Players may look at any 2 of their cards at the start of the game.
-- Cards remain face down for the rest of the game.
+Dutch is a rules-heavy card game of memory, strategy, and high-stakes social interaction. The goal is to finish with the lowest score, but with abilities, money, and "beers" at play, the path to victory is rarely straight.
 
-## Turns
-- Draw a card from the deck and look at it.
-- Decide if you either:
-  - Discard it onto the pile.
-  - Swap it with one of your face-down cards.
+## 🎴 The Basics
+- **Setup**: Each player is dealt 4 cards face down. You may peek at any 2 at the start.
+- **Turns**: Draw a card, decide to either **Discard** it or **Swap** it with one of your face-down cards.
+- **Winning**: The player with the lowest score when the game ends wins. If you discard all your cards, you win immediately.
 
-## Special Moves
-- Jump-in:
-  If a player knows they have a card that matches the last one that was discarded, they can discard it, even if it isn't their turn.
-  - If the card is a match, you get to discard it.
-  - If the card isn't a match, you keep it and also draw a new card without looking at it.
-- Special cards:
-  - Queen -> Look at any face-down card on the table (yours or an opponent's)
-  - Jack -> Swap any two cards on the table
+## 🍻 Penalty System (Beers)
+Each player starts with **3 Beers**. Certain mistakes force you to "drink":
+- **Failed Jump-In**: Trying to jump in with a card that doesn't match.
+- **Instant Discard**: Drawing a card and immediately discarding it without swapping or using its ability (if applicable).
+- **Elimination**: Once you drink all 3 beers, you pass out and are out of the game.
 
-## Scoring
-- The goal of the game is to have the lowest score.
-- Points per card:
-  - Ace = 1, Two = 2, ..., Jack = 11, Queen = 12, King = 13
-  - King of Diamonds = 0.
+## 💰 Economy & Abilities
+- **Money**: Discarding cards earns you money based on the card's value. 
+    - **Aces**: High value.
+    - **Kings of Spades, Hearts, Clubs**: Zero money.
+- **The Chicken**: A 3D chicken hovers over the table. Click its legs to spend money and receive an **Ability Card**.
+- **Ability Cards**: Kept face-down; view them once, then use them on your turn. They are a separate component and don't clash with your hand cards.
 
-## Calling Dutch
-- On your turn, you may call "Dutch" if you believe you have the lowest score on the table.
-- When you call Dutch, everybody gets notified, and the game progresses one more full turn for everyone.
-- When it is your turn again, you have two choices:
-  - **Confirm**: End the game immediately. All cards are flipped face-up and the player with the lowest score wins.
-  - **Cancel**: Continue the game. However, if you cancel, you cannot call Dutch again for the remainder of the game.
+### Standard Card Rules
+- **Queen**: Look at any face-down card on the table (yours or an opponent's).
+- **Jack**: Swap any two cards on the table.
+- **King of Diamonds**: Counts as **0 points** (lowest possible value). Must be held in your hand to count toward your score.
 
-## Winning
-- When the game ends, all player reveal their cards.
-- The player with the lowest score wins.
-- In case of a tie, the player with fewer cards wins.
-- If you discard all of your cards before the game ends, you win.
+### Special Ability Tokens (Chicken Eggs)
+- **Bottoms Up**: Force a chosen player to drink a beer.
+- **Refuel**: Receive an extra beer (max 3).
+- **Trim Off**: Remove the highest card from your hand.
+- **Boulder**: Give a chosen player the highest card presently in the deck.
+- **Uno Reverse**: Reverse the playing order.
+- **Skip**: Block a chosen player's turn.
+- **Perfect Match**: Resets the game but you receive Ace, 2, 3, 4. Others get random cards; everyone keeps their money/abilities.
+- **Inflation**: Double a player's card values (scoring only; original rank stays for Jump-Ins).
+- **Half Off**: Halve a player's card values (scoring only).
+- **Jumpscare**: Receive a card but choose a player to get jumpscared.
+- **Shuffle**: Shuffle a player's cards.
+- **Polarity Shift**: Invert the game's win condition (Highest Wins vs. Lowest Wins).
 
-## Developer Setup
-- Run `git config core.hooksPath .githooks` after cloning to enable the project git hooks.
+## ⚡ Special Moves
+- **Jump-In**: If you have a card matching the last one discarded, play it at any time! 
+    - **Success**: Hand size decreases.
+    - **Failure**: Draw a penalty card and drink a beer.
+- **Calling Dutch**: If you think you have the lowest score, call "Dutch". Everyone gets one last turn. You then **Confirm** to end or **Cancel** (forfeiting your right to call again).
+
+## 🛠️ Developer Setup
+- Run `git config core.hooksPath .githooks` after cloning.
+- See [DESIGN.md](DESIGN.md) for technical architecture and FSM details.

@@ -1,3 +1,4 @@
+@tool
 extends Node3D
 
 @onready var deck_area = $DeckArea
@@ -11,12 +12,7 @@ extends Node3D
 @onready var turn_label = $GameUI/MainHUD/TopLeft/TurnLabel
 @onready var top_center = $GameUI/MainHUD/TopCenter
 @onready var crt_overlay = $PostProcessing/CRT_Overlay
-@onready var player_lights = {
-	0: $PlayerPositions/Bottom/Spotlight_P0,
-	1: $PlayerPositions/Left/Spotlight_P1,
-	2: $PlayerPositions/Top/Spotlight_P2,
-	3: $PlayerPositions/Right/Spotlight_P3
-}
+var player_lights = {}
 
 var bot_controller: BotController = null
 var end_turn_btn: Button
@@ -31,6 +27,8 @@ var card_spacing = 1.3 # 3D meters
 var pending_card: Card3D = null
 var pending_card_tween: Tween = null
 var swap_sources: Array = [] # Stores [card_node, player_idx, card_idx]
+var _keyboard_selected_card_idx: int = -1 # Index into player_hands[0] for keyboard navigation
+var _hovered_card_node: Card3D = null # Track hovered card for spreading effect
 
 # Peek Phase state
 var cards_peeked: int = 0
@@ -41,23 +39,59 @@ var _debug_reveal := false
 var _debug_flipped_nodes: Array = []
 var card_scene = preload("res://card_3d.tscn")
 var pause_menu_scene = preload("res://pause_menu.tscn")
+var beer_scene = preload("res://assets/models/bere.glb")
 var pause_menu_instance: Node = null
 var noclip_enabled: bool = false
 var base_camera_transform: Transform3D
 var camera_rot_x: float = 0.0
 var camera_rot_y: float = 0.0
 
+# Tavern Visuals
+@export_group("Tavern Visuals")
+@export var beer_scale: Vector3 = Vector3(3.0, 3.0, 3.0):
+	set(value):
+		beer_scale = value
+		if Engine.is_editor_hint() and is_inside_tree(): _create_beer_placeholders()
+@export var beer_spacing: float = 0.25:
+	set(value):
+		beer_spacing = value
+		if Engine.is_editor_hint() and is_inside_tree(): _create_beer_placeholders()
+@export var beer_y_offset: float = 0.12:
+	set(value):
+		beer_y_offset = value
+		if Engine.is_editor_hint() and is_inside_tree(): _create_beer_placeholders()
+@export var beer_emission: float = 0.08: # Much softer default
+	set(value):
+		beer_emission = value
+		if Engine.is_editor_hint() and is_inside_tree(): _create_beer_placeholders()
+
+var player_beers_nodes: Array = [[], [], [], []]
+var money_labels: Array = []
+var _chicken_node: CSGSphere3D = null
+var _chicken_zoom_active: bool = false
+
 @onready var camera = $Camera3D
 var _current_ability_message: String = ""
 var _shake_intensity: float = 0.0
 var _shake_timer: float = 0.0
 var _base_camera_pos: Vector3
+var _base_camera_rotation: Vector3
+
+# Targeting state
+var _is_waiting_for_target: bool = false
+var _is_preparing_ability: bool = false # Interaction guard for reveals
+var _pending_ability: Dictionary = {} # {id, token, activator}
 
 func _ready():
+	if Engine.is_editor_hint():
+		_create_beer_placeholders()
+		return
+
 	player_hands = [[], [], [], []]
 	print("Game Board 3D: Ready. Connecting signals...")
 	
 	GameManager.stop_menu_music()
+	GameManager.play_game_music()
 	GameManager.game_state_changed.connect(_on_game_state_changed)
 	GameManager.turn_started.connect(_on_turn_started)
 	GameManager.card_drawn_to_pending.connect(_on_card_drawn_to_pending)
@@ -73,26 +107,35 @@ func _ready():
 	GameManager.deck_manager.discard_pile_updated.connect(_update_discard_visual)
 	GameManager.hand_updated.connect(_on_hand_updated)
 	GameManager.dutch_called.connect(_on_dutch_called)
+	# Tavern Hookups
+	GameManager.player_drank_beer.connect(_on_player_drank_beer)
+	GameManager.player_eliminated.connect(_on_player_eliminated)
+	GameManager.player_gained_money.connect(_on_player_gained_money)
+	GameManager.ability_played.connect(_on_ability_played)
+	GameManager.polarity_shifted.connect(_on_polarity_shifted)
+	GameManager.pending_card_consumed.connect(_on_pending_card_consumed)
 	
 	_create_hud_ui()
 	_create_discard_indicator()
-	
+	_create_beer_placeholders()
+	_create_chicken_placeholder()
 	$DeckArea/Area3D.input_event.connect(_on_deck_input_event)
 	$DiscardArea/Area3D.input_event.connect(_on_discard_input_event)
-	
+
 	bot_controller = BotController.new()
 	bot_controller.gm = GameManager
 	add_child(bot_controller)
-	
+
 	$Camera3D.current = true
 	$GameUI/MainHUD.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	
+
 	await get_tree().process_frame
 	_update_deck_visual()
 	_base_camera_pos = $Camera3D.position
+	_base_camera_rotation = $Camera3D.rotation
 	_setup_table_noise()
 	_update_turn_lights(-1, false) # Ensure all off
-	
+	_create_player_targeting_areas()
 	# HUD PASS-THROUGH: Ensure UI containers don't block clicks to the 3D cards
 	for node_name in ["PostProcessing", "MainHUD", "TopCenter", "GameUI"]:
 		var n = find_child(node_name, true, false)
@@ -101,82 +144,92 @@ func _ready():
 			for child in n.get_children():
 				if child is Control and not child is Button:
 					child.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	
 	print("Game Board 3D: Notifying GameManager we are ready to start...")
 	if multiplayer.multiplayer_peer == null:
 		GameManager.mark_client_ready()
 	else:
 		GameManager.mark_client_ready.rpc_id(1)
-	
 	trigger_glitch(0.4, 0.8) # Intro glitch
 
+	# Tutorial Mode: Inject Chippy's overlay into the UI layer
+	if GameManager.tutorial_mode:
+		var tut_scene = preload("res://tutorial_overlay.tscn")
+		var tut = tut_scene.instantiate()
+		$GameUI.add_child(tut)
+
 func _create_hud_ui():
-	# Standard HUD buttons - positioned same as 2D for consistency
-	end_turn_btn = _create_button("END TURN", Color(0.2, 0.6, 0.2), -270, -110)
-	jump_in_btn = _create_button("JUMP IN", Color(0.2, 0.4, 0.8), -80, 80)
-	call_dutch_btn = _create_button("CALL DUTCH!", Color(0.8, 0.2, 0.2), 110, 270)
-	confirm_dutch_btn = _create_button("CONFIRM DUTCH", Color(0.2, 0.6, 0.2), -270, -110)
-	forfeit_dutch_btn = _create_button("FORFEIT DUTCH", Color(0.8, 0.2, 0.2), 110, 270)
-	
+	# Action Buttons Container: Moved to bottom-right to avoid overlapping hand cards
+	var action_container = VBoxContainer.new()
+	action_container.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	action_container.offset_left = 30
+	action_container.offset_right = 230
+	action_container.offset_top = -400
+	action_container.offset_bottom = -30
+	action_container.alignment = BoxContainer.ALIGNMENT_END
+	action_container.add_theme_constant_override("separation", 15)
+	$GameUI/MainHUD.add_child(action_container)
+	action_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	# Standard HUD buttons
+	end_turn_btn = _create_button(action_container, "> END_TURN <", Color(0.0, 1.0, 1.0))
+	jump_in_btn = _create_button(action_container, "> JUMP_IN <", Color(0.0, 1.0, 1.0))
+	call_dutch_btn = _create_button(action_container, "> CALL_DUTCH <", Color(1.0, 0.0, 0.8))
+	confirm_dutch_btn = _create_button(action_container, "> CONFIRM_DUTCH <", Color(0.0, 1.0, 1.0))
+	forfeit_dutch_btn = _create_button(action_container, "> FORFEIT_DUTCH <", Color(1.0, 0.0, 0.8))
 	end_turn_btn.pressed.connect(_on_end_turn_pressed)
 	jump_in_btn.pressed.connect(_on_jump_in_pressed)
 	call_dutch_btn.pressed.connect(_on_call_dutch_pressed)
 	confirm_dutch_btn.pressed.connect(_on_confirm_dutch_pressed)
 	forfeit_dutch_btn.pressed.connect(_on_cancel_dutch_pressed)
+	
+	# Restyle the TurnLabel
+	turn_label.add_theme_color_override("font_color", Color(0.0, 1.0, 1.0))
+	turn_label.add_theme_color_override("font_shadow_color", Color(0.0, 1.0, 1.0, 0.3))
+	turn_label.add_theme_constant_override("shadow_offset_x", 0)
+	turn_label.add_theme_constant_override("shadow_offset_y", 2)
+	
+	# Local Player Money Label (Only show P0)
+	var l = Label.new()
+	l.text = "$0"
+	l.add_theme_font_size_override("font_size", 24)
+	l.add_theme_color_override("font_color", Color(1.0, 0.9, 0.2))
+	l.add_theme_color_override("font_shadow_color", Color(1.0, 0.9, 0.2, 0.3))
+	l.add_theme_constant_override("shadow_offset_x", 0)
+	l.add_theme_constant_override("shadow_offset_y", 2)
+	$GameUI/MainHUD/TopLeft.add_child(l)
+	money_labels.append(l)
 
-func _create_button(text: String, color: Color, left: int, right: int) -> Button:
+func _create_button(parent: Node, text: String, color: Color) -> Button:
 	var btn = Button.new()
 	btn.text = text
-	btn.add_theme_font_size_override("font_size", 20)
-	
+	btn.add_theme_font_size_override("font_size", 24)
+
 	var style = StyleBoxFlat.new()
-	style.bg_color = color.darkened(0.7)
-	style.bg_color.a = 0.6 # Glassmorphism
-	style.border_width_left = 2
-	style.border_width_top = 2
-	style.border_width_right = 2
-	style.border_width_bottom = 2
-	style.border_color = color.lightened(0.3)
-	style.set_corner_radius_all(4)
-	style.shadow_color = color
-	style.shadow_size = 8
-	
-	var hover_style = style.duplicate()
-	hover_style.bg_color = color.darkened(0.5)
-	hover_style.bg_color.a = 0.8
-	hover_style.border_color = Color.WHITE
-	
+	style.bg_color = Color(0, 0, 0, 0)
+	style.border_width_left = 4
+	style.border_color = color
+
+	var hover_style = StyleBoxFlat.new()
+	hover_style.bg_color = color
+	hover_style.border_width_left = 4
+	hover_style.border_color = color.lightened(0.5)
+
 	btn.add_theme_stylebox_override("normal", style)
 	btn.add_theme_stylebox_override("hover", hover_style)
 	btn.add_theme_stylebox_override("pressed", hover_style)
 	
-	$GameUI/MainHUD.add_child(btn)
-	$GameUI/MainHUD.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	btn.add_theme_color_override("font_color", color)
+	btn.add_theme_color_override("font_hover_color", Color.BLACK)
+	btn.add_theme_color_override("font_pressed_color", Color.BLACK)
+	btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	
-	btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	parent.add_child(btn)
 	
-	# WIDER SPACING: move them to far corners to clear the center-projected 3D hand
-	if text == "END TURN" or text == "CONFIRM DUTCH":
-		btn.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-		btn.offset_left = 60
-		btn.offset_right = 260
-		btn.offset_top = -120
-		btn.offset_bottom = -70
-	elif text == "CALL DUTCH!" or text == "FORFEIT DUTCH":
-		btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-		btn.offset_left = -260
-		btn.offset_right = -60
-		btn.offset_top = -120
-		btn.offset_bottom = -70
-	else:
-		# JUMP IN button: CENTER TOP to avoid hand overlap
-		btn.set_anchors_preset(Control.PRESET_CENTER_TOP)
-		btn.offset_left = -100
-		btn.offset_right = 100
-		btn.offset_top = 80
-		btn.offset_bottom = 130
-	btn.custom_minimum_size = Vector2(160, 50)
+	# Explicitly set mouse filter to STOP for the button so it can still be clicked,
+	# but its PARENT (action_container) is IGNORE so clicks pass through the spacing.
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	
+	btn.custom_minimum_size = Vector2(240, 45)
 	btn.hide()
 	return btn
 
@@ -184,7 +237,7 @@ func _update_deck_visual():
 	for child in deck_area.get_children():
 		if child is Card3D:
 			child.queue_free()
-			
+
 	var stack_size = min(5, GameManager.deck_manager.deck.size())
 	for i in range(stack_size):
 		var card = card_scene.instantiate()
@@ -198,15 +251,15 @@ func _update_discard_visual():
 	for child in discard_area.get_children():
 		if child is Card3D:
 			child.queue_free()
-	
+
 	var pile = GameManager.deck_manager.discard_pile
 	if not pile.is_empty():
-		var top_info = pile.back()
+		var top_info: CardData = pile.back()
 		var card_node = card_scene.instantiate()
 		discard_area.add_child(card_node)
-		card_node.setup(CardData.new(top_info.rank, top_info.suit))
+		card_node.setup(top_info.duplicate())
 		card_node.data.is_face_up = true
-		card_node.rotation_degrees = Vector3(270, 0, 0)
+		card_node.rotation_degrees = Vector3(90, 0, 0)
 		card_node.position = Vector3.ZERO
 		card_node.set_interactive(false)
 		if discard_indicator: discard_indicator.hide()
@@ -218,7 +271,7 @@ func _create_discard_indicator():
 	var mesh = PlaneMesh.new()
 	mesh.size = Vector2(0.8, 1.1) # Slightly larger than a card
 	discard_indicator.mesh = mesh
-	
+
 	var mat = StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.albedo_color = Color(1, 1, 1, 0.15) # Ghostly white/gray
@@ -226,55 +279,379 @@ func _create_discard_indicator():
 	mat.emission = Color(1, 1, 1) # Neutral white glow
 	mat.emission_energy_multiplier = 0.3
 	discard_indicator.material_override = mat
-	
+
 	discard_area.add_child(discard_indicator)
 	discard_indicator.position = Vector3(0, 0.01, 0)
 
+func _create_beer_placeholders():
+	# Clear existing editor-only or placeholder nodes first
+	for i in range(4):
+		var pos_node = _get_safe_player_pos(i)
+		if not pos_node: continue
+		for child in pos_node.get_children():
+			if child.is_in_group("beer_placeholders"):
+				child.queue_free()
+	
+	player_beers_nodes = [[], [], [], []]
+	
+	for i in range(4):
+		var pos_node = _get_safe_player_pos(i)
+		if not pos_node: continue
+		for b in range(3):
+			var beer = beer_scene.instantiate()
+			beer.add_to_group("beer_placeholders")
+			beer.scale = beer_scale
+			
+			# Apply emission energy if requested to clear up "dark sides"
+			# We recursively look for any MeshInstance3D inside the imported GLB
+			_apply_emission_to_meshes(beer, beer_emission)
+			
+			# Simple Row of 3
+			var grid_x = (b - 1.0) * beer_spacing
+			
+			# Stationed on the RIGHT of the cards
+			beer.position = Vector3(grid_x + 1.8, beer_y_offset, -1.8) 
+			pos_node.add_child(beer)
+			player_beers_nodes[i].append(beer)
+
+func _get_safe_player_pos(idx: int) -> Node3D:
+	# In tool mode, @onready vars might not be available, so fallback to direct get_node
+	if player_pos_nodes and player_pos_nodes.has(idx) and is_instance_valid(player_pos_nodes[idx]):
+		return player_pos_nodes[idx]
+	
+	var paths = {
+		0: "PlayerPositions/Bottom",
+		1: "PlayerPositions/Left",
+		2: "PlayerPositions/Top",
+		3: "PlayerPositions/Right"
+	}
+	return get_node_or_null(paths[idx])
+
+func _apply_emission_to_meshes(node: Node, energy: float):
+	for child in node.get_children():
+		if child is MeshInstance3D and child.mesh:
+			for surface in range(child.mesh.get_surface_count()):
+				var mat = child.get_active_material(surface)
+				if mat is StandardMaterial3D:
+					# Subtle emission fill using the model's own colors
+					mat.emission_enabled = (energy > 0)
+					mat.emission_energy_multiplier = energy
+					mat.emission_texture = mat.albedo_texture
+					mat.emission = mat.albedo_color
+					
+					# BALANCED lighting interaction:
+					# Reset to realistic matte-plastic values (not wax, not void)
+					mat.roughness = 0.8
+					mat.metallic = 0.0
+					mat.specular = 0.5
+					
+					# Force the material to be unique per beer instance
+					child.set_surface_override_material(surface, mat)
+		_apply_emission_to_meshes(child, energy)
+
+func _create_chicken_placeholder():
+	var chicken = CSGSphere3D.new()
+	chicken.radius = 0.4
+	# Move lower and slightly closer to center of the table so camera sees it
+	chicken.position = Vector3(4.0, 1.2, -3.5)
+	
+	var mat = StandardMaterial3D.new()
+	mat.albedo_color = Color(0.9, 0.9, 0.8) # Pale chicken
+	mat.emission_enabled = true
+	mat.emission = Color(0.9, 0.9, 0.5)
+	mat.emission_energy_multiplier = 0.5
+	chicken.material = mat
+	add_child(chicken)
+	_chicken_node = chicken
+	
+	# Add beak
+	var beak = CSGBox3D.new()
+	beak.size = Vector3(0.2, 0.1, 0.3)
+	beak.position = Vector3(0, 0, 0.45)
+	var beak_mat = StandardMaterial3D.new()
+	beak_mat.albedo_color = Color(1.0, 0.5, 0.0)
+	beak.material = beak_mat
+	chicken.add_child(beak)
+	
+	# Add red comb
+	var comb = CSGBox3D.new()
+	comb.size = Vector3(0.1, 0.2, 0.3)
+	comb.position = Vector3(0, 0.4, 0.1)
+	var comb_mat = StandardMaterial3D.new()
+	comb_mat.albedo_color = Color(1.0, 0.1, 0.1)
+	comb.material = comb_mat
+	chicken.add_child(comb)
+	
+	var area = Area3D.new()
+	var col = CollisionShape3D.new()
+	var shape = SphereShape3D.new()
+	shape.radius = 0.6
+	col.shape = shape
+	area.add_child(col)
+	chicken.add_child(area)
+	
+	area.input_event.connect(_on_chicken_clicked)
+	GameManager.ability_unlocked.connect(_on_ability_unlocked)
+
+func _on_ability_unlocked(p_idx: int, ab: String):
+	_drop_egg_for(p_idx, ab)
+
+func _on_chicken_clicked(_camera, event, _position, _normal, _shape_idx):
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var me_ch := GameManager.get_local_player_idx()
+		if GameManager.current_player_index == me_ch:
+			_try_buy_ability(me_ch)
+
+func _try_buy_ability(p_idx: int):
+	if GameManager.players_info[p_idx].abilities.size() >= 8:
+		_show_message("Inventory Full! (Max 8)")
+		return
+		
+	if not GameManager.buy_ability(p_idx):
+		_show_message("Chicken wants $50 for an egg!")
+
+func _drop_egg_for(p_idx: int, ab: String):
+	if p_idx == GameManager.get_local_player_idx():
+		_show_message("You got: " + ab.capitalize() + "!")
+	else:
+		_show_message(GameManager.players_info[p_idx].name + " got an egg!")
+	
+	if is_instance_valid(_chicken_node):
+		var tween = create_tween()
+		tween.tween_property(_chicken_node, "position:y", 2.0, 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		tween.tween_property(_chicken_node, "position:y", 1.2, 0.2).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
+
+		# Camera cinematic zoom - GUARD against re-entry
+		if not _chicken_zoom_active:
+			_chicken_zoom_active = true
+			var target_pos = _chicken_node.global_position + Vector3(0, 0.8, 2.0)
+			var cam_tween = create_tween()
+			var old_base = _base_camera_pos
+			var original_fov = camera.fov
+			var original_rot = camera.rotation_degrees
+			
+			cam_tween.tween_property(camera, "global_position", target_pos, 0.3).set_trans(Tween.TRANS_CUBIC)
+			cam_tween.parallel().tween_property(camera, "rotation_degrees", Vector3(-20, 0, 0), 0.3).set_trans(Tween.TRANS_CUBIC)
+			cam_tween.parallel().tween_property(camera, "fov", 45.0, 0.3).set_trans(Tween.TRANS_CUBIC)
+			cam_tween.tween_interval(0.8)
+			cam_tween.tween_property(camera, "global_position", old_base, 0.4).set_trans(Tween.TRANS_QUAD)
+			cam_tween.parallel().tween_property(camera, "rotation_degrees", original_rot, 0.4).set_trans(Tween.TRANS_QUAD)
+			cam_tween.parallel().tween_property(camera, "fov", original_fov, 0.4).set_trans(Tween.TRANS_QUAD)
+			cam_tween.tween_callback(func():
+				_base_camera_pos = old_base
+				_chicken_zoom_active = false
+			)
+	# authoritative inventory is now managed in GameManager.buy_ability
+	print("BOARD: sync ability visuals for P", p_idx)
+	_update_ability_visuals(p_idx)
+	
+	# Spawn ability token visually
+	var token_scene = load("res://ability_token_3d.tscn")
+	var token = token_scene.instantiate()
+	player_pos_nodes[p_idx].add_child(token)
+	token.setup(ab)
+	token.token_clicked.connect(_on_ability_token_clicked)
+	
+	# Spawn hovering above the table, then beautifully tween into the grid
+	# Rotation 180 on Y fixes the upside-down question mark
+	token.rotation_degrees = Vector3(90, 180, 0) 
+	token.position = Vector3(2.8, 0.5, -1.2) 
+	
+	# REVEAL ON RECEIPT: Show for 2 seconds then flip down
+	token.set_face_up(true)
+	get_tree().create_timer(2.0, false).timeout.connect(func():
+		if is_instance_valid(token):
+			token.animate_flip(false)
+	)
+	
+	_update_ability_visuals(p_idx)
+	
+func _update_ability_visuals(p_idx: int):
+	var tokens = []
+	for c in player_pos_nodes[p_idx].get_children():
+		if "ability_id" in c and not c.is_queued_for_deletion():
+			tokens.append(c)
+			
+	for i in range(tokens.size()):
+		var t = tokens[i]
+		var cols = i % 4
+		var rows = floori(i / 4.0)
+		
+		# Clean, perfect 4x4 matrix centered right next to the hand
+		# x spacing: 0.8, z spacing: 0.8 (for 0.65m tokens)
+		var target_pos = Vector3(3.5 + (cols * 0.8), 0.1, (rows * 0.8) - 0.4)
+		
+		# Snappy, satisfying placement animation
+		var tween = create_tween()
+		tween.tween_property(t, "position", target_pos, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	
+func _on_ability_token_clicked(token):
+	var p_idx = -1
+	for i in range(4):
+		if token.get_parent() == player_pos_nodes[i]:
+			p_idx = i; break
+	
+	if p_idx == GameManager.current_player_index:
+		if _is_preparing_ability or _is_waiting_for_target: return
+		
+		# REVEAL ON USE: Flip up and wait 2 seconds
+		_is_preparing_ability = true
+		token.animate_flip(true)
+		await get_tree().create_timer(2.0, false).timeout
+		_is_preparing_ability = false
+		
+		if not is_instance_valid(token): return
+		
+		var targeting_abilities = ["bottoms_up", "boulder", "skip", "inflation", "half_off", "shuffle", "jumpscare"]
+		
+		if token.ability_id in targeting_abilities:
+			print("BOARD: Ability ", token.ability_id, " requires target selection.")
+			_is_waiting_for_target = true
+			_set_targeting_areas_enabled(true)
+			_highlight_selectable_cards(true)
+			_update_turn_lights(-1, true) # Reveal all zones for targeting
+			_pending_ability = {
+				"id": token.ability_id,
+				"token": token,
+				"activator": p_idx
+			}
+			_show_message("SELECT TARGET PLAYER (click their cards or zone)")
+			# Optional: highlight target zones
+		else:
+			# Non-targeting or self-targeting
+			var target = p_idx # Default to self for things like refuel/trim_off
+			GameManager.play_ability(p_idx, token.ability_id, target)
+			# Visual cleanup now handled by _on_ability_played signal for all players
+	else:
+		_show_message("Not your turn to play abilities!")
+
+func _create_player_targeting_areas():
+	for i in range(4):
+		var area = Area3D.new()
+		area.name = "TargetArea"
+		var col = CollisionShape3D.new()
+		var shape = BoxShape3D.new()
+		shape.size = Vector3(4.0, 1.0, 4.0) # Larger area
+		col.shape = shape
+		area.add_child(col)
+		player_pos_nodes[i].add_child(area)
+		# Position it slightly above table
+		area.position = Vector3(0, 0.5, 0)
+		
+		# DEBUG FIX: non-pickable by default so we don't block cards
+		area.input_ray_pickable = false
+		area.collision_layer = 1
+		area.collision_mask = 1
+		
+		area.input_event.connect(_on_player_area_input.bind(i))
+		print("DEBUG: Created TargetArea for player ", i)
+
+func _set_targeting_areas_enabled(enabled: bool):
+	print("DEBUG: Setting targeting areas to: ", enabled)
+	for i in range(4):
+		var area = player_pos_nodes[i].find_child("TargetArea")
+		if area:
+			area.input_ray_pickable = enabled
+			print("  - Player ", i, " area pickable: ", area.input_ray_pickable)
+
+func _on_player_area_input(_camera, event, _position, _normal, _shape_idx, player_idx: int):
+	if not _is_waiting_for_target: return
+	
+	# Handle both Area3D events AND direct card clicks (where event is null)
+	if event == null or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+		print("[BOARD DEBUG] TARGET RESOLVED: Player ", player_idx, " was chosen as target for ", _pending_ability.get("id", "UNKNOWN"))
+		
+		# Validation: ensure we aren't targeting an already eliminated player
+		if GameManager.players_info[player_idx].is_eliminated:
+			_show_message("Target is already out!")
+			return
+
+		var ab_id = _pending_ability.id
+		var activator = _pending_ability.activator
+
+		print("[DEBUG] Requesting play_ability: ", ab_id, " by P", activator, " on P", player_idx)
+		
+		if GameManager.play_ability(activator, ab_id, player_idx):
+			_is_waiting_for_target = false
+			_set_targeting_areas_enabled(false)
+			_clear_all_highlights()
+			_update_turn_lights(activator) # Reset lights to activator's turn
+			_hide_message()
+			
+			# Visual cleanup: token itself is already removed by play_ability signal callback
+			# but we clear the pending data here
+			_pending_ability.clear()
+			_update_ability_visuals(activator)
+		else:
+			print("[DEBUG] play_ability REJECTED by GameManager")
+
+func _on_player_drank_beer(player_idx, remaining):
+	if player_idx < 0 or player_idx >= 4: return
+	var beers_array = player_beers_nodes[player_idx]
+	for i in range(beers_array.size()):
+		beers_array[i].visible = (i < remaining)
+	shake(0.2, 0.3)
+
+func _on_player_eliminated(player_idx):
+	_show_message(GameManager.players_info[player_idx].name + " PASSED OUT!")
+
+func _on_player_gained_money(player_idx, _amount, total):
+	if player_idx == GameManager.get_local_player_idx() and money_labels.size() > 0:
+		money_labels[0].text = "$" + str(total)
+
+func _on_ability_played(player_idx, ability_id):
+	var p_name = GameManager.players_info[player_idx].name
+	_show_message(p_name + " used " + ability_id.capitalize() + "!")
+	
+	# CENTRALIZED VISUAL CLEANUP: Find and remove the 3D token
+	var pos_node = player_pos_nodes[player_idx]
+	var token_node: AbilityToken3D = null
+	for child in pos_node.get_children():
+		if "ability_id" in child and child.ability_id == ability_id:
+			token_node = child
+			break
+	
+	if token_node:
+		# If it's a bot (p_idx != 0), we want to reveal the card for 2s too
+		# if it's not already face up (the human reveal handles p_idx=0)
+		if player_idx != 0:
+			token_node.animate_flip(true)
+			await get_tree().create_timer(2.0, false).timeout
+		
+		if is_instance_valid(token_node):
+			token_node.queue_free()
+	
+	# Re-layout remaining tokens for this player
+	await get_tree().process_frame
+	_update_ability_visuals(player_idx)
+
 func _on_turn_started(player_idx):
 	var p_info = GameManager.players_info[player_idx]
-	turn_label.text = p_info.name + "'s Turn"
+	turn_label.text = "> " + p_info.name.to_upper() + "'S TURN"
 	_animate_glitch_text(turn_label)
 	_update_turn_lights(player_idx)
 	if player_idx != 0:
 		_show_message(p_info.name + " is thinking...")
 
-func _update_turn_lights(current_player: int, all_on: bool = false):
-	# Safety: during initial ready call, players_info might not be initialized yet
-	if GameManager.players_info.size() < 4:
-		# Just set baseline energy for all lights if we can't check hand sizes yet
-		for i in range(4):
-			player_lights[i].light_energy = (6.0 if all_on else 0.0)
-		return
-
-	for i in range(4):
-		var light = player_lights[i]
-		var is_active = (i == current_player or all_on)
-		var hand_size = GameManager.players_info[i].hand.size()
-		
-		var target_energy = 15.0 if is_active else 0.0 # Increased for visibility
-		var target_angle = 60.0 + max(0, (hand_size - 4) * 8.0) # Wider base and steeper growth
-		target_angle = min(target_angle, 85.0)
-		
-		var tween = create_tween().set_parallel(true)
-		tween.tween_property(light, "light_energy", target_energy, 0.5).set_trans(Tween.TRANS_CUBIC)
-		tween.tween_property(light, "spot_angle", target_angle, 0.5).set_trans(Tween.TRANS_CUBIC)
-		tween.tween_property(light, "spot_range", 12.0, 0.5) # Extended throw for wide hands
+func _update_turn_lights(_current_player: int, _all_on: bool = false):
+	# Lights removed as per 'Full Bright' request
+	return
 
 func _setup_table_noise():
 	var table_mesh = $Table as MeshInstance3D
 	if not table_mesh: return
 	var mat = table_mesh.get_surface_override_material(0) as StandardMaterial3D
 	if not mat: return
-	
+
 	var noise = FastNoiseLite.new()
 	noise.seed = randi()
 	noise.frequency = 0.05
-	
+
 	var noise_tex = NoiseTexture2D.new()
 	noise_tex.noise = noise
 	noise_tex.as_normal_map = true
 	noise_tex.bump_strength = 2.0
-	
+
 	mat.normal_enabled = true
 	mat.normal_texture = noise_tex
 
@@ -298,142 +675,84 @@ func _get_glitch_string(base: String) -> String:
 
 func _on_card_drawn_to_pending(player_idx, card_data):
 	if pending_card: pending_card.queue_free()
-	
+
 	_update_deck_visual()
-	
 	if player_idx != GameManager.get_local_player_idx():
 		_show_message(GameManager.players_info[player_idx].name + " is drawing...")
 		return
-		
+
 	pending_card = card_scene.instantiate()
 	pending_card.name = "PendingCard"
 	add_child(pending_card)
-	
+
 	card_data.is_face_up = false
 	pending_card.setup(card_data)
 	pending_card.card_clicked.connect(_on_card_clicked)
 	# Move slightly higher and CLOSER TO CAMERA (Z offset) to ensure it's not blocked by DeckArea
 	pending_card.position = deck_area.position + Vector3(0, 0.6, 0.5)
+	pending_card.rotation_degrees = Vector3(90, 0, 0) # Start face down on the table
 	pending_card.set_interactive(true)
-	
+
 	# Reveal animations
 	await get_tree().create_timer(0.1, false).timeout
 	pending_card.animate_flip(true)
 	_update_deck_visual() # Refresh deck after drawing
 
 func _on_card_discarded(player_idx, card_data):
-	if jump_in_btn and not GameManager.deck_manager.discard_pile.is_empty():
-		jump_in_btn.show()
-
-	var card_to_discard: Node3D = null
+	if jump_in_btn:
+		jump_in_btn.visible = GameManager.should_human_show_jump_in_button()
 	
-	if pending_card and pending_card.data == card_data:
+	print("GameBoard3D: Card Discarded. Player: ", player_idx, " Data: ", card_data.rank, " of ", card_data.suit)
+	
+	var card_to_discard: Node3D = null
+
+	# 1. CHECK PENDING CARD (from deck draw)
+	if is_instance_valid(pending_card) and (pending_card.data == card_data or (pending_card.data.rank == card_data.rank and pending_card.data.suit == card_data.suit)):
 		card_to_discard = pending_card
 		pending_card = null
+	
+	# 2. CHECK PLAYER HANDS
 	elif player_idx != -1:
 		var hand_nodes = player_hands[player_idx]
 		for i in range(hand_nodes.size()):
-			var hand_card = hand_nodes[i]
-			if hand_card.data == card_data or (hand_card.data.rank == card_data.rank and hand_card.data.suit == card_data.suit):
-				card_to_discard = hand_card
-				
-				if pending_card:
-					# --- SWAP PHASE ---
-					var old_card_node = hand_nodes[i]
-					var new_card_node = pending_card
-					pending_card = null
-					
-					# Update persistent array: replace old node with new node at same index
-					hand_nodes[i] = new_card_node
-					
-					var hand_global_pos = old_card_node.global_position
-					var discard_global_pos = discard_area.global_position + Vector3(0, 0.05, 0)
-					
-					# 1. Animate Drawn Card to Hand
-					new_card_node.reparent(player_pos_nodes[player_idx])
-					var tween_new = create_tween().set_parallel(true)
-					tween_new.tween_property(new_card_node, "global_position", hand_global_pos, 0.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-					tween_new.tween_property(new_card_node, "rotation_degrees:x", 90.0, 0.3)
-					
-					# 2. Animate replaced card to Discard
-					var start_global_pos = old_card_node.global_position
-					old_card_node.reparent(get_tree().root) # Isolate from hand reorganization
-					old_card_node.global_position = start_global_pos
-					card_to_discard = old_card_node # Point directly to the node being moved
-					
-					var tween_old = create_tween().set_parallel(true)
-					tween_old.tween_property(old_card_node, "global_position", discard_global_pos, 0.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-					tween_old.tween_property(old_card_node, "rotation_degrees:x", 270.0, 0.3)
-					
-					# 3. Finalize
-					tween_new.chain().tween_callback(func():
-						hand_nodes[i] = new_card_node
-						new_card_node.data.is_face_up = false
-						new_card_node._update_visuals()
-						_update_hand_visuals(player_idx)
-					)
-					tween_old.chain().tween_callback(func():
-						_update_discard_visual()
-						old_card_node.queue_free()
-						shake(0.05, 0.2)
-					)
-					card_to_discard = null # Already handled above
-				else:
-					# --- JUMP-IN / PURE REMOVAL PHASE ---
-					var gm_hand = GameManager.players_info[player_idx].hand
-					if gm_hand.size() == hand_nodes.size():
-						# Bot swap / special case: data refresh
-						hand_nodes[i].setup(gm_hand[i])
-						# We instantiate a temp for the discard animation
-						var temp_discard = card_scene.instantiate()
-						add_child(temp_discard)
-						temp_discard.setup(card_data)
-						temp_discard.global_position = hand_nodes[i].global_position
-						card_to_discard = temp_discard
-					else:
-						# Pure removal (Jump-In or discard choice)
-						var node_to_move = hand_nodes[i]
-						hand_nodes.remove_at(i)
-						
-						# Isolate node for animation
-						var start_pos = node_to_move.global_position
-						node_to_move.reparent(get_tree().root)
-						node_to_move.global_position = start_pos
-						card_to_discard = node_to_move
-					
-					_update_hand_visuals(player_idx)
+			var node = hand_nodes[i]
+			if is_instance_valid(node) and (node.data == card_data or (node.data.rank == card_data.rank and node.data.suit == card_data.suit)):
+				card_to_discard = node
 				break
-	
-	if card_to_discard == null and player_idx >= 0:
-		# Fallback: if we can't find the node, create a temporary one for the animation
-		if pending_card:
-			card_to_discard = pending_card
-			pending_card = null
-		else:
-			card_to_discard = card_scene.instantiate()
-			add_child(card_to_discard)
-			card_to_discard.setup(card_data)
-			# Default to player's position instead of the deck if we can't find the exact card
-			card_to_discard.global_position = player_pos_nodes[player_idx].global_position
 
+	# 3. FALLBACK
+	if card_to_discard == null and player_idx >= 0:
+		card_to_discard = card_scene.instantiate()
+		add_child(card_to_discard)
+		card_to_discard.setup(card_data)
+		card_to_discard.global_position = player_pos_nodes[player_idx].global_position
+
+	# 4. ANIMATE DISCARD
 	if card_to_discard:
+		card_to_discard.is_discarding = true # SET FLAG IMMEDIATELY
 		card_to_discard.set_highlight(false)
+		card_to_discard.set_interactive(false)
 		
-		# For discards from hand/deck, we want a smooth global motion
+		# Move to root scene for clean global animation
+		var start_global_pos = card_to_discard.global_position
+		if card_to_discard.get_parent() != get_tree().root:
+			card_to_discard.reparent(get_tree().root)
+		card_to_discard.global_position = start_global_pos
+		
 		var target_global_pos = discard_area.global_position + Vector3(0, 0.05, 0)
-		
 		var tween = create_tween().set_parallel(true)
 		tween.tween_property(card_to_discard, "global_position", target_global_pos, 0.4).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tween.tween_property(card_to_discard, "rotation_degrees", Vector3(270, 0, 0), 0.4) # Face UP on table
-		
+		tween.tween_property(card_to_discard, "rotation_degrees:x", 90.0, 0.4) # Keep horizontal, let animate_flip roll it
+		card_to_discard.animate_flip(true)
 		tween.chain().tween_callback(func():
 			_update_discard_visual()
 			_update_deck_visual()
 			shake(0.05, 0.2)
-			if is_instance_valid(card_to_discard) and card_to_discard.get_parent() != discard_area:
+			if is_instance_valid(card_to_discard):
 				card_to_discard.queue_free()
 		)
-	
+
+	# 5. REFRESH HAND (Always refresh, even if node wasn't found, to sync parity)
 	if player_idx != -1:
 		_update_hand_visuals(player_idx)
 
@@ -441,42 +760,78 @@ func _show_message(text: String):
 	_current_ability_message = text
 	for child in top_center.get_children():
 		child.queue_free()
-	
+
 	var label = Label.new()
-	label.add_theme_color_override("font_color", Color(1, 1, 1))
-	label.add_theme_color_override("outline_color", Color(0, 0, 0))
-	label.add_theme_constant_override("outline_size", 4)
+	label.text = text
+	label.add_theme_font_size_override("font_size", 32)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_theme_color_override("font_color", Color(0.0, 1.0, 1.0))
+	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	label.add_theme_constant_override("shadow_offset_x", 3)
+	label.add_theme_constant_override("shadow_offset_y", 3)
 	top_center.add_child(label)
 	# Bug 5: responsive pos
 	top_center.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	label.show()
 
-func _on_end_turn_pressed(): GameManager.end_turn.rpc()
-func _on_jump_in_pressed(): GameManager.start_jump_in.rpc(GameManager.get_local_player_idx())
-func _on_call_dutch_pressed(): GameManager.call_dutch.rpc(GameManager.get_local_player_idx())
-func _on_confirm_dutch_pressed(): GameManager.confirm_dutch.rpc()
-func _on_cancel_dutch_pressed(): GameManager.cancel_dutch.rpc()
+func _on_end_turn_pressed() -> void:
+	var me := GameManager.get_local_player_idx()
+	if GameManager.can_player_end_turn(me):
+		if multiplayer.multiplayer_peer != null:
+			GameManager.end_turn.rpc()
+		else:
+			GameManager.end_turn()
+	elif GameManager.can_player_cancel_jump_in(me):
+		if multiplayer.multiplayer_peer != null:
+			GameManager.cancel_jump_in.rpc()
+		else:
+			GameManager.cancel_jump_in()
+
+func _on_jump_in_pressed() -> void:
+	var me := GameManager.get_local_player_idx()
+	if GameManager.can_player_start_jump_in(me):
+		if multiplayer.multiplayer_peer != null:
+			GameManager.start_jump_in.rpc(me)
+		else:
+			GameManager.start_jump_in(me)
+
+func _on_call_dutch_pressed() -> void:
+	var me := GameManager.get_local_player_idx()
+	if GameManager.can_player_call_dutch(me):
+		if multiplayer.multiplayer_peer != null:
+			GameManager.call_dutch.rpc(me)
+		else:
+			GameManager.call_dutch(me)
+
+func _on_confirm_dutch_pressed() -> void:
+	var me := GameManager.get_local_player_idx()
+	if GameManager.can_player_confirm_dutch(me):
+		if multiplayer.multiplayer_peer != null:
+			GameManager.confirm_dutch.rpc()
+		else:
+			GameManager.confirm_dutch()
+
+func _on_cancel_dutch_pressed() -> void:
+	var me := GameManager.get_local_player_idx()
+	if GameManager.can_player_cancel_dutch(me):
+		if multiplayer.multiplayer_peer != null:
+			GameManager.cancel_dutch.rpc()
+		else:
+			GameManager.cancel_dutch()
 
 func _on_game_state_changed(new_state):
 	_hide_message()
-	
-	# State handling for HUD buttons
+
 	end_turn_btn.hide()
 	jump_in_btn.hide()
 	call_dutch_btn.hide()
 	confirm_dutch_btn.hide()
 	forfeit_dutch_btn.hide()
-	
-	# Always show Jump-In if valid (matched 2D behavior)
 	if GameManager.current_state != GameManager.GameState.INITIAL_PEEK and \
 	   GameManager.current_state != GameManager.GameState.DEAL_CARDS and \
 	   GameManager.current_state != GameManager.GameState.GAME_OVER:
 		if not GameManager.deck_manager.discard_pile.is_empty():
 			jump_in_btn.show()
-	
-	# Update deck/discard highlighting based on state
-	# (In 3D we can raise them or change material emission)
-	
 	var block_cards := false
 	match new_state:
 		GameManager.GameState.TURN_START_DRAW, \
@@ -492,11 +847,12 @@ func _on_game_state_changed(new_state):
 		_:
 			block_cards = true
 	_set_all_cards_interactive(not block_cards)
-	
+	_refresh_human_interactivity()
+	jump_in_btn.visible = GameManager.should_human_show_jump_in_button()
 	if new_state == GameManager.GameState.TURN_START_DRAW or \
 	   new_state == GameManager.GameState.TURN_END_CHOICE:
 		_clear_all_highlights()
-	
+
 	match new_state:
 		GameManager.GameState.DEAL_CARDS:
 			var local_idx = GameManager.get_local_player_idx()
@@ -512,67 +868,77 @@ func _on_game_state_changed(new_state):
 				(local_idx + 2) % 4: $PlayerPositions/Top/Spotlight_P2,
 				(local_idx + 3) % 4: $PlayerPositions/Right/Spotlight_P3
 			}
-			turn_label.text = "Dealing cards..."
+			turn_label.text = "> DEALING CARDS"
 			_handle_initial_deal()
 		GameManager.GameState.INITIAL_PEEK:
-			turn_label.text = "Peeking phase"
+			turn_label.text = "> PEEKING PHASE"
 			_start_peek_phase()
 			_update_turn_lights(-1, true)
 		GameManager.GameState.TURN_RESOLVE_DRAWN:
 			print("GameBoard3D: UI - Showing TURN_RESOLVE_DRAWN")
-			if GameManager.current_player_index == GameManager.get_local_player_idx():
+			var me2 := GameManager.get_local_player_idx()
+			if GameManager.can_player_discard_drawn_card(me2):
 				_show_message("Click a card in your hand to swap, or the drawn card to discard.")
-				_highlight_selectable_cards(false) # Highlight & enable player hand
+				_highlight_selectable_cards(false)
 			else:
 				var player_name = GameManager.players_info[GameManager.current_player_index].name
 				_show_message(player_name + " is deciding...")
 		GameManager.GameState.TURN_END_CHOICE:
 			print("GameBoard3D: UI - Showing TURN_END_CHOICE")
-			if GameManager.current_player_index == GameManager.get_local_player_idx():
+			var me3 := GameManager.get_local_player_idx()
+			if GameManager.can_player_end_turn(me3):
 				end_turn_btn.show()
-				var local_idx = GameManager.get_local_player_idx()
-				if GameManager.dutch_caller_index == -1 and GameManager.players_info[local_idx].can_call_dutch:
-					call_dutch_btn.show()
+			if GameManager.can_player_call_dutch(me3):
+				call_dutch_btn.show()
 		GameManager.GameState.TURN_JUMP_IN_SELECTION:
 			print("GameBoard3D: UI - Showing TURN_JUMP_IN_SELECTION")
 			var ji_idx = GameManager.jump_in_player_idx
 			var ji_name = GameManager.players_info[ji_idx].name if ji_idx >= 0 else "Someone"
 			_show_message(ji_name + ": pick a matching card, or end turn to cancel.")
-			if ji_idx == GameManager.get_local_player_idx():
+			if GameManager.can_player_cancel_jump_in(GameManager.get_local_player_idx()):
 				end_turn_btn.show()
-				_highlight_selectable_cards(false) # Highlight ONLY player hand, not opponents
+				_highlight_selectable_cards(false)
 		GameManager.GameState.TURN_CONFIRM_DUTCH:
 			print("GameBoard3D: UI - Showing TURN_CONFIRM_DUTCH")
-			if GameManager.current_player_index == GameManager.get_local_player_idx():
+			if GameManager.can_player_confirm_dutch(GameManager.get_local_player_idx()):
 				_show_message("You called Dutch! Confirm or Forfeit?")
 				confirm_dutch_btn.show()
 				forfeit_dutch_btn.show()
 		GameManager.GameState.TURN_PEEK_ABILITY:
-			if GameManager.current_player_index == GameManager.get_local_player_idx():
+			if GameManager.active_ability_player == GameManager.get_local_player_idx():
 				_show_message("Select ANY card to peek at.")
 				_highlight_selectable_cards(true)
-			_update_turn_lights(-1, true) # All lights on for Queen
+			_update_turn_lights(-1, true)
 		GameManager.GameState.TURN_SWAP_ABILITY:
-			if GameManager.current_player_index == GameManager.get_local_player_idx():
+			if GameManager.active_ability_player == GameManager.get_local_player_idx():
 				_show_message("Select TWO cards to swap.")
-				_set_player_hand_interactive(GameManager.get_local_player_idx(), true)
-				# Also allow swapping with opponents
-				for p in range(1, GameManager.num_players):
-					_set_player_hand_interactive(p, true)
+				_highlight_selectable_cards(true)
+				for p in range(GameManager.num_players):
+					if p != GameManager.get_local_player_idx():
+						_set_player_hand_interactive(p, true)
 			_update_turn_lights(-1, true)
 			swap_sources.clear()
-	
-	# Selection Safety: prevent Deck/Discard from blocking clicks during Jump-In
-	$DeckArea/Area3D.input_ray_pickable = (new_state != GameManager.GameState.TURN_JUMP_IN_SELECTION)
-	$DiscardArea/Area3D.input_ray_pickable = (new_state != GameManager.GameState.TURN_JUMP_IN_SELECTION)
 
-	if new_state != GameManager.GameState.GAME_OVER:
-		if GameManager.deck_manager.discard_pile.size() > 0:
-			jump_in_btn.show()
+	var me_pick := GameManager.get_local_player_idx()
+	$DeckArea/Area3D.input_ray_pickable = GameManager.can_player_draw(me_pick)
+	$DiscardArea/Area3D.input_ray_pickable = GameManager.can_player_discard_drawn_card(me_pick)
 
 func _set_all_cards_interactive(enabled: bool):
 	for i in range(4):
 		_set_player_hand_interactive(i, enabled)
+
+func _refresh_human_interactivity() -> void:
+	var me := GameManager.get_local_player_idx()
+	_set_all_cards_interactive(false)
+	if is_instance_valid(pending_card):
+		pending_card.set_interactive(
+			GameManager.can_player_discard_drawn_card(me) or GameManager.can_player_select_jump_in_card(me, me, -2)
+		)
+	for p_idx in range(player_hands.size()):
+		for c_idx in range(player_hands[p_idx].size()):
+			var card = player_hands[p_idx][c_idx]
+			if is_instance_valid(card) and GameManager.can_human_interact_with_hand_card(p_idx, c_idx, card.data.is_face_up):
+				card.set_interactive(true)
 
 func _set_player_hand_interactive(player_idx: int, enabled: bool):
 	if player_idx < 0 or player_idx >= player_hands.size(): return
@@ -580,21 +946,31 @@ func _set_player_hand_interactive(player_idx: int, enabled: bool):
 		if is_instance_valid(card):
 			card.set_interactive(enabled)
 
-func _highlight_selectable_cards(include_opponents: bool = false):
+func _highlight_selectable_cards(is_target_phase: bool = false):
 	_clear_all_highlights()
 	
-	# Always allow selecting pending card if it exists and it's player 0's interaction phase
-	if is_instance_valid(pending_card):
+	# Handle pending card highlighting
+	var me_hi := GameManager.get_local_player_idx()
+	if is_instance_valid(pending_card) and (
+		GameManager.can_player_discard_drawn_card(me_hi) or GameManager.can_player_select_jump_in_card(me_hi, me_hi, -2)
+	):
 		pending_card.set_highlight(true)
 		pending_card.set_interactive(true)
 
-	var local_idx = GameManager.get_local_player_idx()
-	for i in range(4):
-		if i == local_idx or include_opponents:
-			for card in player_pos_nodes[i].get_children():
-				if card is Card3D:
-					card.set_highlight(true)
-					card.set_interactive(true)
+	for p_idx in range(player_hands.size()):
+		var is_swap_state = GameManager.current_state == GameManager.GameState.TURN_SWAP_ABILITY
+		if not is_target_phase and not is_swap_state and p_idx != me_hi:
+			continue
+		for c_idx in range(player_hands[p_idx].size()):
+			var card = player_hands[p_idx][c_idx]
+			if is_instance_valid(card):
+				var allowed := false
+				if is_target_phase:
+					allowed = not GameManager.players_info[p_idx].is_eliminated
+				else:
+					allowed = GameManager.can_human_interact_with_hand_card(p_idx, c_idx, card.data.is_face_up)
+				card.set_highlight(allowed)
+				card.set_interactive(allowed)
 
 func _clear_all_highlights():
 	if is_instance_valid(pending_card):
@@ -607,7 +983,7 @@ func _clear_all_highlights():
 			if is_instance_valid(card):
 				card.set_highlight(false)
 				card.set_interactive(false)
-		
+
 		# Heavy-duty clear from physical nodes in case they are out of sync
 		for child in player_pos_nodes[i].get_children():
 			if child is Card3D:
@@ -621,84 +997,183 @@ func _hide_message():
 
 func _on_hand_updated(player_idx):
 	_update_hand_visuals(player_idx)
+	# Easy mode: handle card visibility persistence
+	if GameManager.easy_mode:
+		if player_idx == GameManager.get_local_player_idx():
+			for card in player_hands[player_idx]:
+				if is_instance_valid(card) and not card.data.is_face_up:
+					card.data.is_face_up = true
+					card.animate_flip(true)
+		else:
+			# Defensive: Force enemy cards face-down if they leaked (e.g. swapped from P0)
+			# EXCEPT if they are currently being peeked by an ability.
+			for card in player_hands[player_idx]:
+				if is_instance_valid(card) and card.data.is_face_up and not card.is_being_peeked:
+					card.data.is_face_up = false
+					card.animate_flip(false)
+
+func _on_card_hover_enter(card_node: Node3D):
+	if not is_instance_valid(card_node): return
+	_hovered_card_node = card_node as Card3D
+	
+	# Lift effect
+	var tween = create_tween().set_parallel(true)
+	tween.tween_property(card_node, "scale", Vector3(1.15, 1.15, 1.15), 0.1).set_trans(Tween.TRANS_QUAD)
+	tween.tween_property(card_node, "position:y", card_node.position.y + 0.3, 0.1).set_trans(Tween.TRANS_QUAD)
+	
+	# Trigger layout refresh for neighbor spreading
+	for i in range(4):
+		if card_node in player_hands[i]:
+			_update_hand_visuals(i)
+			break
+
+func _on_card_hover_exit(card_node: Node3D):
+	if not is_instance_valid(card_node): return
+	_hovered_card_node = null
+	
+	var tween = create_tween().set_parallel(true)
+	tween.tween_property(card_node, "scale", Vector3(1.0, 1.0, 1.0), 0.1).set_trans(Tween.TRANS_QUAD)
+	
+	for i in range(4):
+		if card_node in player_hands[i]:
+			_update_hand_visuals(i)
+			break
 
 func _update_hand_visuals(player_idx: int):
 	if player_idx < 0 or player_idx >= 4: return
 	var hand_data = GameManager.players_info[player_idx].hand
-	var nodes = player_hands[player_idx]
+	var current_nodes = player_hands[player_idx]
+
+	# STRICT SYNC: Reconstruct player_hands[player_idx] to match hand_data exactly by index.
+	# We match existing nodes to data objects by reference to preserve their visual state.
+	var new_node_list = []
+	var pool = current_nodes.duplicate()
 	
-	# Sync node count with data count
-	while nodes.size() < hand_data.size():
-		var card_node = card_scene.instantiate()
-		player_pos_nodes[player_idx].add_child(card_node)
-		card_node.card_clicked.connect(_on_card_clicked)
-		nodes.append(card_node)
+	for data in hand_data:
+		var found_node = null
+		for node in pool:
+			if is_instance_valid(node) and node.data == data:
+				found_node = node
+				pool.erase(node)
+				break
+		
+		if found_node:
+			new_node_list.append(found_node)
+		else:
+			var card_node = card_scene.instantiate()
+			player_pos_nodes[player_idx].add_child(card_node)
+			card_node.card_clicked.connect(_on_card_clicked)
+			new_node_list.append(card_node)
+			
+	# Cleanup orphans
+	for node in pool:
+		if is_instance_valid(node):
+			if node.is_discarding:
+				print("GameBoard3D: Sparing node from cleanup (is_discarding=true)")
+				continue
+			node.queue_free()
+			
+	player_hands[player_idx] = new_node_list
+	var nodes = new_node_list
+	# REFINED HAND LAYOUT: Aggressive bundling and conditional spreading
+	var total_cards = nodes.size()
+	const BASE_SPACING = 1.05 # Near-touching spacing
+	const MAX_HAND_WIDTH = 4.2 # (5-1) * 1.05 = center-to-center distance for 5 cards
 	
-	while nodes.size() > hand_data.size():
-		var card = nodes.pop_back()
-		if is_instance_valid(card):
-			card.queue_free()
+	# If > 5 cards, compress spacing so they fit in the same 5-card width
+	var spacing = BASE_SPACING
+	if total_cards > 5:
+		spacing = MAX_HAND_WIDTH / (total_cards - 1)
 	
-	# Position cards strictly by their index in the nodes array
-	for i in range(nodes.size()):
+	var hovered_idx = nodes.find(_hovered_card_node)
+	var spread_amount = 0.0
+	# Only spread if bundled (>5) and actually hovered
+	if total_cards > 5 and hovered_idx != -1:
+		# Shift neighbors just enough to touch but not overlap the hovered card
+		spread_amount = (BASE_SPACING - spacing) 
+	
+	for i in range(total_cards):
 		var card_node = nodes[i]
 		if is_instance_valid(card_node):
-			if not card_node.card_clicked.is_connected(_on_card_clicked):
-				card_node.card_clicked.connect(_on_card_clicked)
+			# Ensure connections
+			if not card_node.get_meta("hover_connected", false):
+				var area = card_node.get_node_or_null("Area3D")
+				if area:
+					area.mouse_entered.connect(_on_card_hover_enter.bind(card_node))
+					area.mouse_exited.connect(_on_card_hover_exit.bind(card_node))
+					card_node.set_meta("hover_connected", true)
 			
 			card_node.setup(hand_data[i])
-			card_node.name = "Card_%d_%d" % [player_idx, i]
 			
-			var target_pos = Vector3((i - (nodes.size()-1)/2.0) * card_spacing, 0.05, 0)
+			# CALCULATE POSITION with spread logic
+			var offset_x = (i - (total_cards - 1) / 2.0) * spacing
+			if spread_amount > 0:
+				if i < hovered_idx:
+					offset_x -= spread_amount
+				elif i > hovered_idx:
+					offset_x += spread_amount
+					
+			# Vertical stacking (Y) based on index to ensure correct visual layering
+			# Slightly higher Y step (0.01) to prevent Z-fighting in tight spots
+			var target_pos = Vector3(offset_x, 0.05 + i * 0.01, 0)
 			
-			# If it's already at or near the target, don't restart tween to avoid flickering
-			if card_node.position.distance_to(target_pos) < 0.01: continue
+			# Skip if mid-flip or already there (performance)
+			if card_node.is_being_peeked or card_node.is_flipping: continue
 			
-			# Combined movement and lift animation
+			# Special handling for hovered card Y (keeping the lift while spreading)
+			if card_node == _hovered_card_node:
+				target_pos.y += 0.3 
+			
 			var tween = create_tween().set_parallel(true)
-			tween.tween_property(card_node, "position:x", target_pos.x, 0.3).set_trans(Tween.TRANS_QUAD)
-			tween.tween_property(card_node, "position:z", target_pos.z, 0.3).set_trans(Tween.TRANS_QUAD)
-			tween.tween_property(card_node, "rotation_degrees:x", (270 if hand_data[i].is_face_up else 90), 0.3)
+			tween.tween_property(card_node, "position", target_pos, 0.25).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 			
-			# Premium "lift" during movement
-			var lift_tween = create_tween()
-			lift_tween.tween_property(card_node, "scale", Vector3(1.1, 1.1, 1.1), 0.15)
-			lift_tween.tween_property(card_node, "scale", Vector3(1.0, 1.0, 1.0), 0.15)
+			var target_rot_y = 180.0 if (player_idx == 0 or player_idx == 2) else 0.0
+			var target_basis = Basis.from_euler(Vector3(deg_to_rad(90), deg_to_rad(target_rot_y), 0))
+			tween.tween_property(card_node, "quaternion", target_basis.get_rotation_quaternion(), 0.25)
 
 func _handle_initial_deal():
 	print("GameBoard3D: _handle_initial_deal started")
 	_show_message("Dealing cards...")
 	for i in range(4): # 4 cards each
 		for p_idx in range(GameManager.num_players):
-			var card_data_dict = GameManager.deck_manager.draw_card()
-			if card_data_dict.is_empty(): 
+			var card_data = GameManager.deck_manager.draw_card()
+			if card_data == null:
 				break
-			
-			var card_data = CardData.new(card_data_dict.rank, card_data_dict.suit)
 			card_data.is_face_up = false
 			GameManager.players_info[p_idx].hand.append(card_data)
-			
+
 			# Create the node and animate it from deck to hand
 			var card_node = card_scene.instantiate()
 			add_child(card_node)
 			card_node.setup(card_data)
 			card_node.card_clicked.connect(_on_card_clicked)
 			player_hands[p_idx].append(card_node)
-			
+
 			# Spawn at deck
 			card_node.global_position = deck_area.global_position
 			card_node.rotation_degrees = Vector3(90, 0, 0) # Face down
-			
+
 			# Reparent to player pos node
 			card_node.reparent(player_pos_nodes[p_idx])
-			
+
 			_update_hand_visuals(p_idx)
 			await get_tree().create_timer(0.08, false).timeout
-	
-	GameManager.change_state(GameManager.GameState.INITIAL_PEEK)
+
+	if GameManager.easy_mode:
+		var me_e := GameManager.get_local_player_idx()
+		for card in player_hands[me_e]:
+			if is_instance_valid(card):
+				card.data.is_face_up = true
+				card.animate_flip(true)
+		GameManager.change_state(GameManager.GameState.INITIAL_PEEK)
+		# Skip the peek immediately — bypasses the click-to-peek flow
+		GameManager.complete_initial_peek()
+	else:
+		GameManager.change_state(GameManager.GameState.INITIAL_PEEK)
 
 func _start_peek_phase():
 	print("GameBoard3D: _start_peek_phase started")
+	peeked_cards.clear()
 	_show_message("Select TWO cards to peek at.")
 	# In 3D, we can highlight them by raising them slightly
 	for c3d in player_pos_nodes[GameManager.get_local_player_idx()].get_children():
@@ -707,69 +1182,115 @@ func _start_peek_phase():
 
 var peeked_cards: Array = []
 func _on_card_clicked(node, data):
-	print("[INPUT] Card clicked: ", node.name, " (", data.rank, " of ", data.suit, ") in state: ", GameManager.GameState.keys()[GameManager.current_state])
+	if not is_instance_valid(node): return
+	
+	var is_pending: bool = (node == pending_card or node.name == "PendingCard")
 	var p_idx = -1
 	for i in range(4):
-		if player_hands[i].has(node):
-			p_idx = i; break
+		if node in player_hands[i]:
+			p_idx = i
+			break
+	
+	# DEBUG TRACING
+	print("[CLICK DEBUG] Node: ", node.name, " | Data: ", data.rank, " of ", data.suit, " | IsPending: ", is_pending, " | PIdx: ", p_idx, " | State: ", GameManager.GameState.keys()[GameManager.current_state])
+	
+	if _is_waiting_for_target:
+		if p_idx != -1:
+			print("[BOARD DEBUG] Card-based targeting: delegating P", p_idx, " click to area input handler.")
+			_on_player_area_input(null, null, Vector3.ZERO, Vector3.ZERO, 0, p_idx)
+			return
+		else:
+			print("[BOARD DEBUG] Clicked something while waiting for target, but couldn't resolve player index.")
 			
+	var me_click := GameManager.get_local_player_idx()
+	if p_idx == me_click and GameManager.can_player_start_jump_in(me_click) and GameManager.current_state != GameManager.GameState.TURN_JUMP_IN_SELECTION:
+		print("[BOARD DEBUG] Implicit Jump-In started by card click.")
+		if multiplayer.multiplayer_peer != null:
+			GameManager.start_jump_in.rpc(me_click)
+		else:
+			GameManager.start_jump_in(me_click)
+		# Flow now falls through to the TURN_JUMP_IN_SELECTION case below because start_jump_in updated the state.
+
 	match GameManager.current_state:
 		GameManager.GameState.INITIAL_PEEK:
 			if node.get_parent() == player_pos_nodes[GameManager.get_local_player_idx()] and not data.is_face_up:
 				if peeked_cards.size() >= 2: return # Strict limit
 				if node in peeked_cards: return
+				node.is_being_peeked = true
 				node.animate_flip(true)
 				peeked_cards.append(node)
 				if peeked_cards.size() >= 2:
-					await get_tree().create_timer(1.5, false).timeout
-					_clear_all_highlights() # Clear highlights BEFORE flipping back
-					for c in peeked_cards:
-						c.animate_flip(false)
-						c.set_interactive(false)
-					peeked_cards.clear()
+					await get_tree().create_timer(2.0, false).timeout
 					_clear_all_highlights()
-					GameManager.complete_initial_peek.rpc()
+					for c in peeked_cards:
+						if is_instance_valid(c):
+							c.is_being_peeked = false
+							c.animate_flip(false, 0.05)
+							c.set_interactive(false)
+					peeked_cards.clear()
+					if multiplayer.multiplayer_peer != null:
+						GameManager.complete_initial_peek.rpc()
+					else:
+						GameManager.complete_initial_peek()
 		
 		GameManager.GameState.TURN_RESOLVE_DRAWN:
-			if p_idx == GameManager.get_local_player_idx():
-				GameManager.player_swap_drawn_card.rpc(player_hands[p_idx].find(node))
+			var me_r := GameManager.get_local_player_idx()
+			if p_idx == me_r:
+				if multiplayer.multiplayer_peer != null:
+					GameManager.player_swap_drawn_card.rpc(player_hands[p_idx].find(node))
+				else:
+					GameManager.player_swap_drawn_card(player_hands[p_idx].find(node))
+			elif is_pending:
+				if GameManager.can_player_discard_drawn_card(me_r):
+					if multiplayer.multiplayer_peer != null:
+						GameManager.player_discard_drawn_card.rpc()
+					else:
+						GameManager.player_discard_drawn_card()
 		
 		GameManager.GameState.TURN_JUMP_IN_SELECTION:
-			# JUMP-IN SELECTION: Use simple persistent-array index
-			var is_drawn = (node == pending_card or node.name == "PendingCard")
-			var c_idx = -2 if is_drawn else player_hands[GameManager.get_local_player_idx()].find(node)
-			
-			if c_idx != -1 or is_drawn:
+			var is_drawn_ji = (node == pending_card or node.name == "PendingCard")
+			var c_idx_ji = -2 if is_drawn_ji else player_hands[GameManager.get_local_player_idx()].find(node)
+			if c_idx_ji != -1 or is_drawn_ji:
 				_clear_all_highlights()
-				GameManager.validate_jump_in.rpc(c_idx)
-				
+				node.set_highlight(true)
+				node.set_interactive(false)
+				if multiplayer.multiplayer_peer != null:
+					GameManager.validate_jump_in.rpc(c_idx_ji)
+				else:
+					if await GameManager.validate_jump_in(c_idx_ji):
+						print("[JUMP-IN] SUCCESS")
+					else:
+						print("[JUMP-IN] FAILED")
 		GameManager.GameState.TURN_PEEK_ABILITY:
-			if node.data.is_face_up: return
+			if is_pending or not GameManager.can_human_interact_with_hand_card(p_idx, -2 if is_pending else player_hands[p_idx].find(node), data.is_face_up):
+				return
 			_set_all_cards_interactive(false)
+			node.is_being_peeked = true
 			node.animate_flip(true)
-			await get_tree().create_timer(3.0, false).timeout
-			_clear_all_highlights() # Clear highlights BEFORE flipping back
-			node.animate_flip(false)
-			_set_all_cards_interactive(true)
-			GameManager.complete_peek_ability.rpc()
+			await get_tree().create_timer(3.5, false).timeout
 			_clear_all_highlights()
-			
+			node.is_being_peeked = false
+			node.animate_flip(false)
+			_refresh_human_interactivity()
+			if multiplayer.multiplayer_peer != null:
+				GameManager.complete_peek_ability.rpc()
+			else:
+				GameManager.complete_peek_ability()
+
 		GameManager.GameState.TURN_SWAP_ABILITY:
-			if swap_sources.any(func(s): return s.node == node): return
-			
-			p_idx = -1
-			for i in range(4):
-				if node.get_parent() == player_pos_nodes[i]:
-					p_idx = i; break
-			var c_idx = player_hands[p_idx].find(node)
-			
+			var c_idx = -2 if is_pending else (player_hands[p_idx].find(node) if p_idx != -1 else -1)
+			if is_pending or not GameManager.can_human_interact_with_hand_card(p_idx, c_idx, data.is_face_up):
+				return
+			if swap_sources.any(func(s): return s.node == node):
+				return
 			swap_sources.append({"node": node, "player": p_idx, "index": c_idx})
-			# User requested NO highlighting/selection visuals for Jack
-			
 			if swap_sources.size() == 2:
 				var s1 = swap_sources[0]
 				var s2 = swap_sources[1]
-				GameManager.complete_swap_ability(s1.player, s1.index, s2.player, s2.index)
+				if multiplayer.multiplayer_peer != null:
+					GameManager.complete_swap_ability.rpc(s1.player, s1.index, s2.player, s2.index)
+				else:
+					GameManager.complete_swap_ability(s1.player, s1.index, s2.player, s2.index)
 				swap_sources.clear()
 				_clear_all_highlights()
 
@@ -784,55 +1305,76 @@ func _on_discard_input_event(_camera, event, _position, _normal, _shape_idx):
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		_on_discard_clicked()
 
-func _on_deck_clicked():
-	if GameManager.current_player_index == GameManager.get_local_player_idx():
-		GameManager.player_draw_card.rpc()
+func _on_deck_clicked() -> void:
+	var me_d := GameManager.get_local_player_idx()
+	if GameManager.can_player_draw(me_d):
+		if multiplayer.multiplayer_peer != null:
+			GameManager.player_draw_card.rpc()
+		else:
+			GameManager.player_draw_card()
 
-func _on_discard_clicked():
-	if GameManager.current_player_index == GameManager.get_local_player_idx():
-		GameManager.player_discard_drawn_card.rpc()
+func _on_discard_clicked() -> void:
+	var me_disc := GameManager.get_local_player_idx()
+	if GameManager.can_player_discard_drawn_card(me_disc):
+		if multiplayer.multiplayer_peer != null:
+			GameManager.player_discard_drawn_card.rpc()
+		else:
+			GameManager.player_discard_drawn_card()
 
 func _on_scores_ready(results):
 	var overlay = CanvasLayer.new()
 	add_child(overlay)
-	
+
 	var bg = ColorRect.new()
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.color = Color(0, 0, 0, 0.85)
 	overlay.add_child(bg)
-	
+
 	var center = CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	overlay.add_child(center)
-	
+
 	var vbox = VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 20)
 	center.add_child(vbox)
-	
+
 	var title = Label.new()
 	title.text = "GAME OVER"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 64)
 	vbox.add_child(title)
-	
+	var win_mode = Label.new()
+	var mode_text = "Lowest Score Wins" if GameManager.win_condition_lowest_wins else "Highest Score Wins"
+	win_mode.text = "(" + mode_text + ")"
+	win_mode.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	win_mode.add_theme_font_size_override("font_size", 32)
+	win_mode.modulate = Color(1.0, 0.8, 0.0) # Golden yellow
+	vbox.add_child(win_mode)
 	for i in range(results.size()):
 		var entry = results[i]
 		var l = Label.new()
-		l.text = "%d. %s: %d pts" % [i + 1, entry.name, entry.score]
+		
+		var score_text = str(entry.score) + " pts"
+		if entry.is_eliminated:
+			score_text = "Passed Out"
+		elif entry.score == -1:
+			score_text = "0 cards (WINNER)"
+			
+		l.text = "%d. %s: %s" % [i + 1, entry.name, score_text]
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.add_theme_font_size_override("font_size", 32)
 		if i == 0: l.add_theme_color_override("font_color", Color.YELLOW)
 		vbox.add_child(l)
-	
+
 	var btn_h = HBoxContainer.new()
 	btn_h.alignment = BoxContainer.ALIGNMENT_CENTER
 	vbox.add_child(btn_h)
-	
+
 	var play_again = Button.new()
 	play_again.text = "Play Again"
 	play_again.pressed.connect(func(): get_tree().reload_current_scene())
 	btn_h.add_child(play_again)
-	
+
 	var main_menu = Button.new()
 	main_menu.text = "Main Menu"
 	main_menu.pressed.connect(_on_pause_main_menu)
@@ -842,17 +1384,106 @@ func _unhandled_input(event):
 	if event.is_action_pressed("ui_cancel"):
 		if DevConsole.window.is_visible():
 			return
-			
+
 		if pause_menu_instance == null:
 			_pause_game()
 		else:
 			_on_pause_resumed()
 		get_viewport().set_input_as_handled()
-	
+
 	# DEBUG: Press L to toggle all face-down cards face-up.
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_L:
 			_toggle_debug_reveal()
+
+	# --- GAME KEYBOARD CONTROLS ---
+	# Priority Guard 1: Noclip is active — keys belong to the camera, not the game.
+	if noclip_enabled:
+		return
+	# Priority Guard 2: Dev console is open — keys belong to the text input, not the game.
+	if DevConsole and DevConsole.window.is_visible():
+		return
+
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+
+	_handle_game_keyboard_input(event)
+
+func _handle_game_keyboard_input(event: InputEvent) -> void:
+	# ACTION BUTTONS
+	# Q — end turn OR confirm dutch (states are mutually exclusive)
+	if event.is_action("game_end_turn") and end_turn_btn.visible:
+		_on_end_turn_pressed()
+		get_viewport().set_input_as_handled()
+
+	elif event.is_action("game_confirm_dutch") and confirm_dutch_btn.visible:
+		_on_confirm_dutch_pressed()
+		get_viewport().set_input_as_handled()
+
+	# E — call dutch OR forfeit dutch (states are mutually exclusive)
+	elif event.is_action("game_forfeit_dutch") and forfeit_dutch_btn.visible:
+		_on_cancel_dutch_pressed()
+		get_viewport().set_input_as_handled()
+
+	elif event.is_action("game_call_dutch") and call_dutch_btn.visible:
+		_on_call_dutch_pressed()
+		get_viewport().set_input_as_handled()
+
+	elif event.is_action("game_jump_in") and jump_in_btn.visible:
+		_on_jump_in_pressed()
+		get_viewport().set_input_as_handled()
+
+	# DECK / DISCARD
+	elif event.is_action("game_draw_card"):
+		_on_deck_clicked()
+		get_viewport().set_input_as_handled()
+
+	elif event.is_action("game_discard_drawn"):
+		_on_discard_clicked()
+		get_viewport().set_input_as_handled()
+
+	# CARD SELECTION (A / D)
+	elif event.is_action("game_select_left"):
+		_keyboard_navigate_hand(-1)
+		get_viewport().set_input_as_handled()
+
+	elif event.is_action("game_select_right"):
+		_keyboard_navigate_hand(1)
+		get_viewport().set_input_as_handled()
+
+	# CONFIRM SELECTED CARD (Enter)
+	elif event.is_action("game_confirm_card"):
+		_keyboard_confirm_card()
+		get_viewport().set_input_as_handled()
+
+func _keyboard_navigate_hand(direction: int) -> void:
+	var hand = player_hands[GameManager.get_local_player_idx()]
+	if hand.is_empty(): return
+
+	# Deselect previous card (fire hover_exit to restore visual state)
+	if _keyboard_selected_card_idx >= 0 and _keyboard_selected_card_idx < hand.size():
+		var prev = hand[_keyboard_selected_card_idx]
+		if is_instance_valid(prev):
+			_on_card_hover_exit(prev)
+
+	_keyboard_selected_card_idx = wrapi(
+		_keyboard_selected_card_idx + direction,
+		0, hand.size()
+	)
+
+	var card = hand[_keyboard_selected_card_idx]
+	if is_instance_valid(card):
+		_on_card_hover_enter(card)
+
+func _keyboard_confirm_card() -> void:
+	if _keyboard_selected_card_idx < 0: return
+	var hand = player_hands[GameManager.get_local_player_idx()]
+	if _keyboard_selected_card_idx >= hand.size(): return
+	var card = hand[_keyboard_selected_card_idx]
+	if is_instance_valid(card) and card.data != null:
+		_on_card_clicked(card, card.data)
+		# Deselect after confirm
+		_keyboard_selected_card_idx = -1
 
 func _pause_game():
 	if pause_menu_instance == null:
@@ -891,12 +1522,12 @@ func _toggle_debug_reveal():
 		_hide_message()
 
 # Signal Handlers
-func _on_jump_in_penalty(player_idx, _card): 
+func _on_jump_in_penalty(player_idx, _card):
 	_update_hand_visuals(player_idx)
 
 func _on_jump_in_failed(player_idx, card_idx, _card_data):
 	if player_idx < 0 or player_idx >= 4: return
-	
+
 	var card_node = null
 	if card_idx == -2:
 		card_node = pending_card
@@ -904,32 +1535,29 @@ func _on_jump_in_failed(player_idx, card_idx, _card_data):
 		var hand = player_hands[player_idx]
 		if card_idx >= 0 and card_idx < hand.size():
 			card_node = hand[card_idx]
-			
+
 	if card_node is Card3D:
 		print("GameBoard3D: Atomic reveal for card index ", card_idx)
-		# Use a dedicated tween sequence on the mesh directly to bypass guards
-		var reveal_tween = create_tween()
+		# Flip UP with barrel roll
+		card_node.animate_flip(true)
 		
-		# Flip UP
-		reveal_tween.tween_property(card_node, "rotation_degrees:x", 270.0, 0.3).set_trans(Tween.TRANS_QUAD)
-		reveal_tween.parallel().tween_property(card_node, "position:y", 0.8, 0.2).set_trans(Tween.TRANS_QUAD) # Extra lift
+		# Wait for reveal duration
+		await get_tree().create_timer(1.5, false).timeout
 		
-		reveal_tween.tween_interval(1.5)
+		# Flip BACK — but not in Easy Mode for the human player (cards stay visible)
+		if not (GameManager.easy_mode and player_idx == GameManager.get_local_player_idx()):
+			card_node.animate_flip(false)
 		
-		# Flip DOWN
-		reveal_tween.tween_property(card_node, "rotation_degrees:x", 90.0, 0.3).set_trans(Tween.TRANS_QUAD)
-		reveal_tween.parallel().tween_property(card_node, "position:y", 0.05, 0.2).set_trans(Tween.TRANS_QUAD)
-		
-		reveal_tween.tween_callback(func(): 
-			trigger_glitch(0.3, 0.4)
-			shake(0.2, 0.3)
-			card_node.data.is_face_up = false
-		)
+		trigger_glitch(0.3, 0.4)
+		shake(0.2, 0.3)
+
 
 func _on_bot_action(message):
 	_show_message(message)
 
 func _process(delta: float) -> void:
+	if Engine.is_editor_hint(): return
+	
 	if _shake_timer > 0:
 		_shake_timer -= delta
 		var offset = Vector3(
@@ -943,6 +1571,18 @@ func _process(delta: float) -> void:
 
 	if noclip_enabled and not DevConsole.window.visible:
 		_handle_noclip_movement(delta)
+	elif not noclip_enabled:
+		var mouse_pos = get_viewport().get_mouse_position()
+		var vp_size = get_viewport().get_visible_rect().size
+		var nx = mouse_pos.x / float(vp_size.x)
+		var target_yaw = 0.0
+		
+		if nx < 0.2:
+			target_yaw = deg_to_rad(12.0) * (0.2 - nx) / 0.2
+		elif nx > 0.8:
+			target_yaw = -deg_to_rad(12.0) * (nx - 0.8) / 0.2
+			
+		camera.rotation.y = lerp_angle(camera.rotation.y, _base_camera_rotation.y + target_yaw, delta * 4.0)
 
 func shake(intensity: float, duration: float):
 	_shake_intensity = intensity
@@ -952,7 +1592,7 @@ func trigger_glitch(intensity: float, duration: float):
 	if not crt_overlay: return
 	var mat = crt_overlay.material as ShaderMaterial
 	if not mat: return
-	
+
 	var tween = create_tween()
 	tween.tween_property(mat, "shader_parameter/glitch_intensity", intensity, duration * 0.2)
 	tween.tween_property(mat, "shader_parameter/glitch_intensity", 0.0, duration * 0.8)
@@ -973,16 +1613,14 @@ func _handle_noclip_movement(delta: float) -> void:
 	if Input.is_key_pressed(KEY_D): move_dir += camera.global_transform.basis.x
 	if Input.is_key_pressed(KEY_E): move_dir += Vector3.UP
 	if Input.is_key_pressed(KEY_Q): move_dir += Vector3.DOWN
-	
+
 	camera.global_position += move_dir.normalized() * 10.0 * delta
-	_process_shader_time(delta)
 
 func _input(event: InputEvent) -> void:
 	if noclip_enabled and not DevConsole.window.visible and event is InputEventMouseMotion:
 		camera_rot_y -= event.relative.x * 0.005
 		camera_rot_x -= event.relative.y * 0.005
-		camera_rot_x = clamp(camera_rot_x, -PI/2, PI/2)
-		
+		camera_rot_x = clamp(camera_rot_x, -PI / 2, PI / 2)
 		camera.basis = Basis() # Reset
 		camera.rotate_y(camera_rot_y)
 		camera.rotate_object_local(Vector3.RIGHT, camera_rot_x)
@@ -992,13 +1630,13 @@ func _on_jack_swap_resolved(p1: int, c1: int, p2: int, c2: int) -> void:
 		return
 	var node1 = player_hands[p1][c1]
 	var node2 = player_hands[p2][c2]
-	
+
 	player_hands[p1][c1] = node2
 	player_hands[p2][c2] = node1
-	
+
 	node1.reparent(player_pos_nodes[p2])
 	node2.reparent(player_pos_nodes[p1])
-	
+
 	_update_hand_visuals(p1)
 	_update_hand_visuals(p2)
 
@@ -1016,7 +1654,7 @@ func _on_dutch_called(player_idx: int):
 	_show_message(player_name + " called DUTCH!")
 	trigger_glitch(0.5, 0.6)
 	shake(0.4, 0.5)
-	
+
 	# Turn on all lights for the drama
 	_update_turn_lights(-1, true)
 
@@ -1038,3 +1676,16 @@ func toggle_noclip() -> bool:
 
 func is_noclip_active() -> bool:
 	return noclip_enabled
+
+func _on_polarity_shifted(new_state: bool):
+	var msg = "POLARITY SHIFTED: LOWEST WINS!" if new_state else "POLARITY SHIFTED: HIGHEST WINS!"
+	_show_message(msg)
+	shake(0.5, 0.5)
+	trigger_glitch(0.3, 1.2)
+	print("UI: ", msg)
+
+func _on_pending_card_consumed():
+	if is_instance_valid(pending_card):
+		print("GameBoard3D: Clearing pending card node.")
+		pending_card.queue_free()
+	pending_card = null

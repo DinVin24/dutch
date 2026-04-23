@@ -1,0 +1,4 @@
+feat(balance): limit game-breaking abilities to 2 per match
+feat(visuals): implement custom room and table models with full-bright lighting
+
+Agent: Executor (Antigravity)
