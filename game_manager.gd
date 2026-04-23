@@ -218,7 +218,7 @@ func initialize_game(p_count: int = 4):
 	# Note: easy_mode and tutorial_mode are intentionally NOT reset here — they are set
 	# before initialize_game() is called from the difficulty prompt in main_menu.gd.
 
-	if NetworkManager.peer != null:
+	if multiplayer.multiplayer_peer != null and not NetworkManager.players.is_empty():
 		# Multiplayer setup
 		var peer_ids = NetworkManager.players.keys()
 		peer_ids.sort() # Ensure consistent order across all clients
