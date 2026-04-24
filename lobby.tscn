@@ -1,7 +1,15 @@
-[gd_scene format=3 uid="uid://df72kxw2l1m4g"]
+[gd_scene load_steps=4 format=3 uid="uid://df72kxw2l1m4g"]
 
 [ext_resource type="Script" path="res://lobby.gd" id="1_script"]
-[ext_resource type="Texture2D" path="res://assets/images/bg_rave.png" id="2_bg"]
+[ext_resource type="Texture2D" path="res://assets/images/main_menu_background.jpg" id="2_bg"]
+[ext_resource type="Shader" uid="uid://dyqrwlcqm46x3" path="res://vhs_effect.gdshader" id="3_vhs"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_vhs"]
+shader = ExtResource("3_vhs")
+shader_parameter/scanline_count = 400.0
+shader_parameter/distortion_intensity = 0.003
+shader_parameter/noise_intensity = 0.15
+shader_parameter/roll_speed = 2.0
 
 [node name="Lobby" type="Control"]
 layout_mode = 3
@@ -20,8 +28,16 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 texture = ExtResource("2_bg")
-expand_mode = 1
-stretch_mode = 6
+expand_mode = 2
+stretch_mode = 0
+
+[node name="DimOverlay" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.02, 0.0, 0.06, 0.55)
+mouse_filter = 2
 
 [node name="CenterContainer" type="CenterContainer" parent="."]
 layout_mode = 1
@@ -35,65 +51,218 @@ grow_vertical = 2
 layout_mode = 2
 theme_override_constants/separation = 20
 
-[node name="Title" type="Label" parent="CenterContainer/SetupPanel"]
+[node name="TitleBar" type="HBoxContainer" parent="CenterContainer/SetupPanel"]
 layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="AccentBar" type="ColorRect" parent="CenterContainer/SetupPanel/TitleBar"]
+custom_minimum_size = Vector2(4, 72)
+layout_mode = 2
+size_flags_vertical = 4
+color = Color(1, 0.1, 0.6, 1)
+
+[node name="Title" type="Label" parent="CenterContainer/SetupPanel/TitleBar"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(1, 0, 1, 1)
+theme_override_constants/outline_size = 10
 theme_override_font_sizes/font_size = 64
-text = "Multiplayer"
+text = "// NET_PLAY"
 horizontal_alignment = 1
+
+[node name="TopRule" type="ColorRect" parent="CenterContainer/SetupPanel"]
+custom_minimum_size = Vector2(520, 2)
+layout_mode = 2
+color = Color(1, 0.1, 0.6, 0.8)
+
+[node name="NameLabel" type="Label" parent="CenterContainer/SetupPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.55, 0.6, 1)
+theme_override_font_sizes/font_size = 18
+text = "// PLAYER_TAG"
+
+[node name="NameLineEdit" type="LineEdit" parent="CenterContainer/SetupPanel"]
+custom_minimum_size = Vector2(520, 0)
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(1, 0, 1, 1)
+theme_override_constants/outline_size = 2
+theme_override_font_sizes/font_size = 28
+max_length = 16
+placeholder_text = "ENTER_CALLSIGN"
+alignment = 1
+
+[node name="NameHint" type="Label" parent="CenterContainer/SetupPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.45, 0.45, 0.5, 1)
+theme_override_font_sizes/font_size = 14
+text = "// max 16 chars, saved between sessions"
+
+[node name="NameRule" type="ColorRect" parent="CenterContainer/SetupPanel"]
+custom_minimum_size = Vector2(520, 1)
+layout_mode = 2
+color = Color(0, 1, 1, 0.35)
 
 [node name="HostButton" type="Button" parent="CenterContainer/SetupPanel"]
 layout_mode = 2
+theme_override_colors/font_color = Color(0, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 0, 1, 1)
 theme_override_font_sizes/font_size = 32
-text = "Host Game"
+text = "> HOST_SESSION"
+flat = true
+alignment = 0
 
-[node name="HSeparator" type="HSeparator" parent="CenterContainer/SetupPanel"]
+[node name="Separator" type="ColorRect" parent="CenterContainer/SetupPanel"]
+custom_minimum_size = Vector2(520, 1)
 layout_mode = 2
+color = Color(0, 1, 1, 0.35)
+
+[node name="IPLabel" type="Label" parent="CenterContainer/SetupPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.55, 0.6, 1)
+theme_override_font_sizes/font_size = 18
+text = "// REMOTE_HOST_ADDRESS"
 
 [node name="IPLineEdit" type="LineEdit" parent="CenterContainer/SetupPanel"]
-custom_minimum_size = Vector2(450, 0)
+custom_minimum_size = Vector2(520, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 32
-placeholder_text = "Enter Host IP (e.g 192.168.1.5)"
+theme_override_colors/font_color = Color(0, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(1, 0, 1, 1)
+theme_override_constants/outline_size = 2
+theme_override_font_sizes/font_size = 28
+placeholder_text = "127.0.0.1"
 alignment = 1
 
 [node name="JoinButton" type="Button" parent="CenterContainer/SetupPanel"]
 layout_mode = 2
+theme_override_colors/font_color = Color(0, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 0, 1, 1)
 theme_override_font_sizes/font_size = 32
-text = "Join Game"
+text = "> JOIN_SESSION"
+flat = true
+alignment = 0
 
-[node name="HSeparator2" type="HSeparator" parent="CenterContainer/SetupPanel"]
+[node name="BottomRule" type="ColorRect" parent="CenterContainer/SetupPanel"]
+custom_minimum_size = Vector2(520, 2)
 layout_mode = 2
+color = Color(1, 0.1, 0.6, 0.4)
 
 [node name="BackButtonSetup" type="Button" parent="CenterContainer/SetupPanel"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 32
-text = "Back"
+theme_override_colors/font_color = Color(0.55, 0.55, 0.6, 1)
+theme_override_colors/font_hover_color = Color(1, 0.1, 0.6, 1)
+theme_override_font_sizes/font_size = 22
+text = "[ BACK ]"
+flat = true
+alignment = 2
 
 [node name="RoomPanel" type="VBoxContainer" parent="CenterContainer"]
 visible = false
 layout_mode = 2
-theme_override_constants/separation = 20
+theme_override_constants/separation = 18
 alignment = 1
 
-[node name="Title" type="Label" parent="CenterContainer/RoomPanel"]
+[node name="TitleBar" type="HBoxContainer" parent="CenterContainer/RoomPanel"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 64
-text = "Lobby Room"
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="AccentBar" type="ColorRect" parent="CenterContainer/RoomPanel/TitleBar"]
+custom_minimum_size = Vector2(4, 72)
+layout_mode = 2
+size_flags_vertical = 4
+color = Color(1, 0.1, 0.6, 1)
+
+[node name="Title" type="Label" parent="CenterContainer/RoomPanel/TitleBar"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(1, 0, 1, 1)
+theme_override_constants/outline_size = 10
+theme_override_font_sizes/font_size = 56
+text = "// LOBBY_ROOM"
 horizontal_alignment = 1
 
-[node name="PlayerList" type="VBoxContainer" parent="CenterContainer/RoomPanel"]
+[node name="TopRule" type="ColorRect" parent="CenterContainer/RoomPanel"]
+custom_minimum_size = Vector2(560, 2)
 layout_mode = 2
-theme_override_constants/separation = 10
+color = Color(1, 0.1, 0.6, 0.8)
+
+[node name="StatusRow" type="HBoxContainer" parent="CenterContainer/RoomPanel"]
+layout_mode = 2
+theme_override_constants/separation = 24
+alignment = 1
+
+[node name="PlayerCountLabel" type="Label" parent="CenterContainer/RoomPanel/StatusRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0, 1, 1, 1)
+theme_override_colors/font_outline_color = Color(1, 0.1, 0.6, 1)
+theme_override_constants/outline_size = 2
+theme_override_font_sizes/font_size = 30
+text = "// PLAYERS: 0/4"
+
+[node name="HostIPLabel" type="Label" parent="CenterContainer/RoomPanel/StatusRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.55, 0.6, 1)
+theme_override_font_sizes/font_size = 18
+text = "// HOST_IP: -"
+
+[node name="PlayerListLabel" type="Label" parent="CenterContainer/RoomPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.55, 0.6, 1)
+theme_override_font_sizes/font_size = 18
+text = "// CONNECTED_PEERS"
+
+[node name="PlayerList" type="VBoxContainer" parent="CenterContainer/RoomPanel"]
+custom_minimum_size = Vector2(560, 180)
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Separator" type="ColorRect" parent="CenterContainer/RoomPanel"]
+custom_minimum_size = Vector2(560, 1)
+layout_mode = 2
+color = Color(0, 1, 1, 0.35)
 
 [node name="StartButton" type="Button" parent="CenterContainer/RoomPanel"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 32
-text = "Start Game"
+theme_override_colors/font_color = Color(0, 1, 1, 1)
+theme_override_colors/font_hover_color = Color(1, 0, 1, 1)
+theme_override_colors/font_disabled_color = Color(0.35, 0.35, 0.4, 1)
+theme_override_font_sizes/font_size = 34
+text = "> START_MATCH (0/4)"
+flat = true
+alignment = 0
+
+[node name="WaitingLabel" type="Label" parent="CenterContainer/RoomPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.85, 0, 1)
+theme_override_font_sizes/font_size = 20
+text = "// AWAITING_HOST..."
+horizontal_alignment = 1
+
+[node name="BottomRule" type="ColorRect" parent="CenterContainer/RoomPanel"]
+custom_minimum_size = Vector2(560, 2)
+layout_mode = 2
+color = Color(1, 0.1, 0.6, 0.4)
 
 [node name="BackButtonRoom" type="Button" parent="CenterContainer/RoomPanel"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 32
-text = "Leave Room"
+theme_override_colors/font_color = Color(0.55, 0.55, 0.6, 1)
+theme_override_colors/font_hover_color = Color(1, 0.1, 0.6, 1)
+theme_override_font_sizes/font_size = 22
+text = "[ LEAVE_ROOM ]"
+flat = true
+alignment = 2
+
+[node name="VHSEffect" type="ColorRect" parent="."]
+material = SubResource("ShaderMaterial_vhs")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
 
 [connection signal="pressed" from="CenterContainer/SetupPanel/HostButton" to="." method="_on_host_pressed"]
 [connection signal="pressed" from="CenterContainer/SetupPanel/JoinButton" to="." method="_on_join_pressed"]
