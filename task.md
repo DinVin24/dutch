@@ -79,3 +79,10 @@ game code, modules or report artifacts. The earlier real-host tests
 remain the runtime evidence. Leave unrelated texture-import changes and Jira
 reconstruction files outside this documentation slice. Do not execute the
 separately opt-in experimental QA pipeline.
+
+## Refinement: maintainer workstation independence
+
+- [x] Replace the deployment guide's device-specific local setup with a generic maintainer workstation and required artifact formats.
+- [x] Leave tool installation, executable paths, shell syntax, transfers and client process management to each maintainer.
+- [x] Keep concrete Bash commands scoped to the NixOS VPS and preserve pins, verification gates and provider-neutral boot guidance.
+- [x] Review the revised guide's links, 13 remaining VPS shell blocks and platform-support claims before the documentation commit; independent review and privacy checks passed.

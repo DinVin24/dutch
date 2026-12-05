@@ -154,10 +154,11 @@ Before a player-facing release:
 
 The separately gated `run_experimental_qa.sh` pipeline was not run.
 
-## Documentation-only follow-up: new VPS guide
+## Documentation-only follow-up: new VPS guide (initial version)
 
+This records the initial guide before workstation-specific setup was abstracted.
 The Validator independently reviewed `nix/DEPLOYMENT.md` and its main/Nix README
-entry points. All 18 Bash terminal blocks and both quoted inner `--run` bodies
+entry points. Its 18 Bash terminal blocks and both quoted inner `--run` bodies
 passed syntax checking without execution. Review covered the raw-archive versus
 unpacked-tree hash distinction, exact pinned metadata, fail-closed checksum gates,
 explicit Nixpkgs propagation through sudo, classic/non-flake scope, root-owned
@@ -179,3 +180,23 @@ VPS. This follow-up changed documentation only, performed no live VPS operations
 or new game/experimental-QA runs, and left unrelated texture imports and Jira
 reconstruction files untouched. The earlier real installed-host results above
 remain the runtime evidence.
+
+## Documentation refinement: workstation-neutral setup
+
+The refined guide leaves workstation tooling, paths, key management, transfer
+and process launching to each maintainer. Only the VPS Linux commands remain
+executable shell blocks: all 13 Bash blocks and both inner `--run` bodies passed
+syntax checking without execution. The immutable pin, raw-archive checksum
+semantics, fail-closed VPS checks, Git ownership, activation/rollback scope and
+links remain consistent. Transfer requirements explicitly define the GNU checksum
+record's VPS filename and UTF-8/no-BOM/LF text format without assuming a local
+checksum tool or temporary directory. Privacy checks passed.
+
+Optional client checks retain the Godot/native-extension prerequisites, original
+six-script baseline, two/four-process counts and final PASS plus exit-zero
+requirements. The staging helper's `--revision 890f83b` selects baseline cores;
+its platform limits are explicit rather than claiming support for every device.
+Historical Mac test results above remain evidence of those runs, not a local
+setup requirement. This refinement ran no target Nix commands, new VPS operations,
+game tests or experimental QA, and changed no runtime or PDF artifacts. The
+18-block/mock-launcher checks above belong to the initial guide version.

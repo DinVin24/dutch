@@ -17,7 +17,7 @@ Use these labels throughout the guide:
 
 | Label | Where commands run |
 | --- | --- |
-| Developer Mac | A full local Dutch checkout with Git history, Git and SSH. Godot 4.6.1 is needed only for optional headless client tests. |
+| Maintainer workstation | Your own device, with a full reviewed checkout and Git history. Arrange the local tools needed for source transfer and, optionally, client tests. |
 | New VPS | The installed NixOS host, logged in as a normal administrative user with working `sudo`. |
 | Provider console | Your private recovery and boot controls; not a shell command in this guide. |
 
@@ -36,30 +36,18 @@ Before proceeding:
 - Create the intended normal administrative user, its `wheel` membership and
   your own authorized public key in the private host configuration. Test login
   and `sudo` before applying a policy that disables passwords and root SSH.
-- Keep the private key in a durable private location outside `/tmp`, the
-  repository and Nix store. Do not copy it to the VPS or into a Nix expression.
-- Configure a private SSH alias named `game-vps` for the real address, normal
-  account and persistent key. Verify its host identity through a trusted channel.
-  All transfer commands below use this alias rather than publishing access data.
+- Keep the private key in a durable private location outside temporary
+  directories, the repository and Nix store. Do not copy it to the VPS or into a
+  Nix expression.
+- Arrange authenticated SSH access with your preferred client and key management.
+  Verify the host identity through a trusted channel. Keep the actual address,
+  account, key location and any nondefault SSH port in your private records.
 
-**Developer Mac:** create or update one entry in your private `~/.ssh/config`;
-merge it into the existing file rather than replacing that file:
-
-```sshconfig
-Host game-vps
-  HostName VPS_ADDRESS
-  User ADMIN_ACCOUNT
-  IdentityFile ~/.ssh/KEY_FILE
-  IdentitiesOnly yes
-```
-
-Replace `VPS_ADDRESS`, `ADMIN_ACCOUNT` and `KEY_FILE` with your own private
-values before using the alias. If you already use a nondefault SSH port, preserve
-it and add its `Port` setting here; preserve that port in both firewalls too.
-
-```sh
-ssh game-vps
-```
+**Maintainer workstation:** open an SSH session to the new VPS using the tools
+and connection settings appropriate to your device. Installing tools, locating
+executables, managing keys, choosing local paths and adapting commands to your
+shell are the maintainer's responsibility. This guide specifies the required
+actions and resulting files rather than a workstation-specific setup recipe.
 
 **New VPS, in that login:**
 
@@ -94,35 +82,60 @@ can still prevent ICE because the current build has no TURN fallback. Read the
 
 Run the following sections in order and stop if a verification command fails.
 A build or evaluation is different from activating or booting the host.
-Use Bash for the terminal blocks. Setup/activation blocks use a subshell with
-`set -eu`: failure stops that block without changing your login shell's settings.
+The executable shell blocks below are for Bash on the **New VPS**. Workstation
+actions and command templates are platform-neutral; adapt their execution to
+your environment. VPS setup/activation blocks use a subshell with `set -eu`:
+failure stops that block without changing your login shell's settings.
 
 ## 2. Capture and transfer the committed application
 
-**Developer Mac, in the reviewed full checkout:**
+**Maintainer workstation:** select the reviewed commit and inspect its contents.
+It must contain `nix/module.nix`; baseline `890f83b` is only a client-compatibility
+reference and has no dedicated server module. These Git operations are the same
+regardless of your workstation, although executable names, paths and quoting may
+differ:
 
-```sh
-(
-  set -eu
-  git status --short
-  git log -1 --oneline
-  git cat-file -e HEAD:nix/module.nix
-  git rev-parse HEAD > /tmp/dutch-release.commit
-  git bundle create /tmp/dutch-release.bundle HEAD
-  git bundle verify /tmp/dutch-release.bundle
-  shasum -a 256 /tmp/dutch-release.bundle > /tmp/dutch-release.bundle.sha256
-  scp /tmp/dutch-release.bundle /tmp/dutch-release.commit /tmp/dutch-release.bundle.sha256 game-vps:/tmp/
-)
+```text
+git status --short
+git log -1 --oneline
+git cat-file -e HEAD:nix/module.nix
+git rev-parse HEAD
+git bundle create LOCAL_BUNDLE_PATH HEAD
+git bundle verify LOCAL_BUNDLE_PATH
 ```
 
-Choose a reviewed commit containing `nix/module.nix` before running this block.
-Baseline `890f83b` is only a client-compatibility reference and has no dedicated
-server module. The `cat-file` check prevents selecting that baseline as a server
-release. A bundle contains `HEAD`
-and its reachable committed history, not staged, unstaged or untracked changes.
+Replace `LOCAL_BUNDLE_PATH` with your chosen path for `dutch-release.bundle`,
+preferably outside the checkout. Use the path syntax and quoting required by
+your environment. Stop on any failed operation.
+
+Prepare these three files using your own tools:
+
+| File | Required contents |
+| --- | --- |
+| `dutch-release.bundle` | A verified Git bundle of the selected `HEAD` and its reachable committed history. |
+| `dutch-release.commit` | The full commit ID printed by `git rev-parse HEAD`, on one line. |
+| `dutch-release.bundle.sha256` | The bundle's SHA-256 digest in the format shown below. |
+
+Save the two text files as plain UTF-8 without a byte-order mark, using LF line
+endings. Compute the checksum with a suitable local tool; replace the digest
+placeholder with the actual 64 hexadecimal characters. Use this exact destination
+filename in the checksum record:
+
+```text
+BUNDLE_SHA256_DIGEST  /tmp/dutch-release.bundle
+```
+
+There are two spaces between the digest and filename. `/tmp/dutch-release.bundle`
+is the **VPS destination**, not a required workstation path.
+
+Transfer all three files securely to `/tmp/` on the new VPS using the transfer
+method appropriate to your environment. Keep the filenames above. Confirm the
+transfer completed before continuing. Tool installation, checksum generation,
+text-file creation and transfer-client setup are local maintainer responsibilities.
+
+A bundle contains committed history, not staged, unstaged or untracked changes.
 Do not silently include unrelated work. A branch name is not a substitute for
 recording the commit. The resulting checkout can be detached; that is normal.
-
 This full-history asset repository produced a bundle of about 310 MB during
 validation. Allow space for it and subsequent Nix outputs. No Node installation,
 Android tools or full client/UI export is required on the VPS.
@@ -130,14 +143,17 @@ Android tools or full client/UI export is required on the VPS.
 **New VPS:**
 
 ```sh
-sha256sum --check /tmp/dutch-release.bundle.sha256
-cat /tmp/dutch-release.commit
+(
+  set -eu
+  sha256sum --check /tmp/dutch-release.bundle.sha256
+  cat /tmp/dutch-release.commit
+)
 ```
 
-Keep the displayed commit in the private deployment record. The checksum verifies
-transfer integrity; SSH host verification and your reviewed source establish
-where the transfer came from. A normal clone of a published exact revision is
-also possible, but the main path here does not assume the unmerged branch is
+Compare the displayed commit with the one recorded on your workstation. The
+checksum verifies transfer integrity; host verification and your reviewed source
+establish where the transfer came from. A normal clone of a published exact
+revision is also possible, but this path does not assume the unmerged branch is
 available on a remote server.
 
 ## 3. Pin Nixpkgs independently of channels
@@ -334,9 +350,9 @@ boot generation.
 ```
 
 `boot` selects the next boot configuration without applying its services now.
-The reboot ends active matches. Reconnect from the Developer Mac with
-`ssh game-vps` after the machine has booted; do not treat a successful build or
-a disappearing SSH session as boot proof.
+The reboot ends active matches. Reconnect from your maintainer workstation
+using your normal SSH method after the machine has booted. Do not treat a
+successful build or a disappearing SSH session as boot proof.
 
 These are alternatives for planned maintenance, not additional steps required
 after the preceding reboot:
@@ -405,88 +421,57 @@ room code. Confirm two human clients can join and play without an authority seat
 then repeat with four in a fresh room. Use distinct names and register everyone
 before the configured countdown ends.
 
-For automated smoke checks, use a full Developer Mac checkout with Godot 4.6.1.
-The baseline core files remain unchanged; a separate scene drives inputs.
-`/tmp/dutch-compat-new` must be a new empty directory.
+For automated smoke checks, prepare a client project on a suitable maintainer
+workstation. The local operating system, process launcher and executable paths
+are your choice. Use these project requirements:
 
-**Developer Mac:**
+1. Use Godot 4.6.1 and a compatible native WebRTC extension for the test device.
+2. Use a full checkout matching the deployed application revision, with Git
+   history available. Keep the six core client scripts byte-for-byte identical
+   to baseline `890f83b`; only the separate test scene drives the actions.
+3. Prepare the minimal client project with the required autoloads, resources,
+   extension and `server/tests/smoke_client.tscn`. The existing
+   [staging helper](stage-source.py) documents the required inputs. Use it where
+   supported, or provide equivalent staging for your environment. Check its
+   supported platforms before using it; it does not support every device setup.
+   When using the helper, select `--revision 890f83b`; its default copies the
+   current core scripts instead of the compatibility baseline.
+4. Import that client project twice with Godot's headless editor/import mode.
+   The second import must finish without script/resource errors.
+5. Launch one separate process per client, all joining the same current room
+   under distinct names before the countdown ends. Save each process's output
+   and collect its exit status using your own process-management tools.
 
-```sh
-(
-  set -eu
-  python3 nix/stage-source.py --output /tmp/dutch-compat-new --revision 890f83b
-  godot --headless --path /tmp/dutch-compat-new --editor --import
-  godot --headless --path /tmp/dutch-compat-new --editor --import
-)
+The engine command template is:
+
+```text
+GODOT_EXECUTABLE --headless --path CLIENT_PROJECT res://server/tests/smoke_client.tscn -- --room=ROOM_CODE --name=CLIENT_NAME --players=PLAYER_COUNT
 ```
 
-Use your installed Godot 4.6.1 executable if it is not named `godot` on PATH.
-Both imports are intentional; the final pass must be clean. Obtain the current
-room code privately and replace `CURRENT_ROOM_CODE` in the next command. Run one
-process per client, using a distinct `--name` and the same expected `--players`.
+Resolve and quote the executable/project paths for your environment. Replace
+all placeholders; no particular shell, temporary directory or local executable
+name is assumed. The engine's user arguments follow the `--` separator.
 
-**Developer Mac, launch both clients concurrently and check their exit codes:**
+| Input | Two-client check | Four-client check |
+| --- | --- | --- |
+| Room | Current room code, obtained privately | Fresh current room code |
+| Process count | 2, launched concurrently | 4, launched concurrently |
+| `--name` | Distinct name for each process | Distinct name for each process |
+| `--players` | `2` in both processes | `4` in all four processes |
+| Required result | Final PASS and exit status 0 from both | Final PASS and exit status 0 from all four |
 
-```bash
-(
-  set -eu
-  DUTCH_TEST_ROOM='CURRENT_ROOM_CODE'
-  DUTCH_TEST_PLAYERS=2
-  DUTCH_GODOT_BIN=godot
-  test "$DUTCH_TEST_ROOM" != CURRENT_ROOM_CODE
-  DUTCH_TEST_LOGS=$(mktemp -d /tmp/dutch-client-check.XXXXXX)
-  dutch_client_names=(Alice Bob)
-  dutch_client_pids=()
-  for dutch_client_name in "${dutch_client_names[@]}"; do
-    "$DUTCH_GODOT_BIN" --headless --path /tmp/dutch-compat-new \
-      res://server/tests/smoke_client.tscn -- \
-      --room="$DUTCH_TEST_ROOM" --name="$dutch_client_name" \
-      --players="$DUTCH_TEST_PLAYERS" \
-      > "$DUTCH_TEST_LOGS/$dutch_client_name.log" 2>&1 &
-    dutch_client_pids+=("$!")
-  done
-  dutch_clients_failed=0
-  for dutch_client_pid in "${dutch_client_pids[@]}"; do
-    if wait "$dutch_client_pid"; then
-      printf 'Client process %s exited 0\n' "$dutch_client_pid"
-    else
-      dutch_client_exit=$?
-      printf 'Client process %s exited %s\n' "$dutch_client_pid" "$dutch_client_exit"
-      dutch_clients_failed=1
-    fi
-  done
-  for dutch_client_name in "${dutch_client_names[@]}"; do
-    if ! grep -F 'PASS: baseline WebRTC client' "$DUTCH_TEST_LOGS/$dutch_client_name.log"; then
-      dutch_clients_failed=1
-    fi
-  done
-  printf 'Private client logs: %s\n' "$DUTCH_TEST_LOGS"
-  test "$dutch_clients_failed" -eq 0
-)
-```
-
-Replace the quoted `CURRENT_ROOM_CODE` before running; the guard rejects an
-unchanged placeholder. Set `DUTCH_GODOT_BIN` to your actual Godot 4.6.1 executable
-if needed. For a four-client run, obtain a fresh room and change these two lines
-in the same block:
-
-```bash
-DUTCH_TEST_PLAYERS=4
-dutch_client_names=(Alice Bob Carol Dave)
-```
-
-These are edits to the concurrent-launch block, not commands to run afterward.
 `--players` changes the driver's expectations, not the authority's minimum.
 Register everyone before the countdown; plan a reviewed countdown change if the
-test setup needs it.
+test setup needs it. A process printing PASS and then exiting unsuccessfully
+must still fail the check. Review the server journal as well.
 
-Require every process's final PASS and exit status `0`, not a PASS followed by a
-shutdown failure. Check the server journal too. The harness asserts four
-face-down cards per human, 44/36 undealt cards for two/four humans, no authority
-seat, initial-peek acknowledgments, rejected lobby/forged/invalid actions,
-normal turns and conservation of all 52 cards. This is a focused protocol test,
-not full UI, scoring or load verification. See [the validation record](../walkthrough.md)
-for the prior real-host results, the test-driver cleanup note and remaining checks.
+The harness asserts four face-down cards per human, 44/36 undealt cards for
+two/four humans, no authority seat, initial-peek acknowledgments, rejected
+lobby/forged/invalid actions, normal turns and conservation of all 52 cards.
+This is a focused protocol test, not full UI, scoring or load verification. See
+[the validation record](../walkthrough.md) for the prior real-host results, the
+test-driver cleanup note and remaining checks. Those historical device-specific
+results do not establish that every maintainer platform has been tested.
 
 The separate `run_experimental_qa.sh` pipeline requires explicit Lead opt-in.
 These deployment instructions do not grant that permission; do not run it here.
@@ -527,7 +512,7 @@ collection can remove eligible old generations; fourteen days is not a guarantee
 rollback window.
 
 For an application update, select and bundle another reviewed committed revision
-on the Developer Mac as in section 2, using the same three transfer filenames.
+on your maintainer workstation as in section 2, using the same three transfer filenames.
 Preserve the previous release record before replacing the current source.
 
 **New VPS, update the existing root-owned checkout:**
