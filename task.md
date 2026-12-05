@@ -1,0 +1,54 @@
+# Dedicated authoritative NixOS server
+
+Executor: implementation follows `implementation_plan.md`, baseline `890f83b`.
+Lead authorized proceeding without Jira synchronization on 2026-12-05.
+
+- [x] Inspect README rules, WebRTC signaling/RPC contract, and VPS live-installer state.
+- [x] Check GitHub issues and recent PRs; no open issues were returned.
+- [x] Create `codex/nixos-authority` without changing Git identity.
+- [x] Add dedicated lifecycle FSM, automatic room/start/deal handling, and no authority seat.
+- [x] Derive registration identities from transport and reject unmapped gameplay requests.
+- [x] Preserve RPC declarations, snapshot version, and monotonically increasing room sequences.
+- [x] Add a real WebRTC smoke client for baseline scripts.
+- [x] Recover rooms after disconnect grace ends the match; prune rematch votes to connected mapped humans.
+- [x] Reject network gameplay requests received before the lobby initializes a mapped multiplayer match.
+- [x] Package the minimal Godot project and exact runtime for NixOS.
+- [x] Validate parsing, extension loading, baseline-client registration and authoritative actions.
+- [x] Record independent validation and remaining limitations in `walkthrough.md`.
+- [x] Prepare the reusable configuration and persistent deployment instructions for handoff.
+
+Application evidence: the Linux Nix package built successfully, module evaluation
+returned `failedAssertions = []`, and two clients with exact baseline `890f83b`
+core scripts completed the real Render/WebRTC smoke test, both exiting with
+status zero. Checks included invalid lobby requests, unchanged opening state
+after invalid actions, four-card deals without an authority seat, normal turns,
+and conservation of all 52 cards.
+
+## Permanent hosting
+
+- [x] Inspect the existing disk read-only for Dutch data; none found.
+- [x] Record the Lead's declined backup and explicit approval to replace Debian.
+- [x] Confirm provider boot controls and recovery console are available.
+- [x] Save the current SSH access material permanently outside the repository and test it.
+- [x] Add a separate NixOS 26.11 VM policy with bounded logs, resources and maintenance.
+- [x] Format only the approved root and boot partitions, mount the target and generate hardware configuration.
+- [x] Evaluate the actual target configuration against the official NixOS 26.11 source with no failed assertions.
+- [x] Install the system and game package into the disk-backed target store; GRUB completed successfully.
+- [x] Boot the installed system from disk and verify SSH, storage and automatic service startup.
+- [x] Exercise failure recovery and automatic fresh-room creation.
+- [x] Verify two and four original clients after reboot and measure service memory.
+- [x] Finish privacy-safe maintainer PDF and agent Markdown, then inspect every PDF page.
+
+Additional release verification remains unexecuted:
+
+- [ ] Visually verify Queen, Jack, matching/mismatching Jump-In, and Dutch scoring with the actual board UI.
+- [ ] Exercise reconnect and elimination on either side of the 15-second disconnect grace period.
+- [ ] Exercise rematch voting after a voter leaves and inspect consecutive-round results with rebuilt clients.
+
+Do not execute `run_experimental_qa.sh` without the separate explicit Lead permission required by AGENTS.md.
+
+## Version control handoff
+
+The Lead requested a Conventional Commit on `codex/nixos-authority` and
+explicitly excluded merging. The server implementation, Nix configuration,
+validation record and public report artifacts form this commit's scope.

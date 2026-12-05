@@ -1,0 +1,625 @@
+--- PAGE 1 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+01 / 14
+DUTCH / MAINTAINER GUIDE
+The authoritative
+game server
+What runs, why it is configured this way, and how to look after it.
+Installed and verified
+The game service runs on the installed NixOS 26.11 system. Disk boot, automatic startup, controlled
+recovery, and original-client checks with two and four people passed. This guide explains the finished
+service and how to maintain it.
+The project in one minute
+Dutch is a Godot card game for two to four people. Each person starts with four face-down cards and can
+peek at two. The usual goal is the lowest score. Queen, Jack, Jump-In and Dutch add special actions to
+the turn.
+The dedicated server now owns the game state and decides whether each request is allowed. It runs
+without a window and takes no player seat. People still join through the game's existing room-code screen.
+Read first
+Where
+Plain meanings of the technical words
+Pages 2-3
+How the game and server fit together
+Pages 4-5
+The choices and their exact Nix settings
+Pages 6-11
+Verified behavior, operations and limits
+Pages 12-14
+5 December 2026 | NixOS 26.11 | Godot 4.6.1 | Linux x86_64
+The companion Markdown file gives another agent the same facts in a compact form. Host addresses, accounts,
+credentials and installation records are deliberately kept outside both public documents.
+
+
+--- PAGE 2 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+02 / 14
+01 / Words used by the game
+You do not need to know these terms before reading the guide. They describe two different jobs:
+connecting people, then running the game.
+Word
+Plain meaning here
+Authority / authoritative
+The process that owns the real match state. It accepts or rejects a player's request and
+sends the result to everyone.
+Client
+A person's copy of the game. It displays the table and asks the authority to perform
+actions.
+Peer / peer ID
+A connected Godot process and its transport number. Peer 1 is the authority. A transport
+number is different from a player seat.
+Lobby
+The waiting room before the cards are dealt. It contains registered people, not a running
+match.
+Invalid lobby request
+A gameplay command sent while the match has not started. Tests send these on
+purpose. Earlier notes called this a 'lobby attack'; it does not mean the service was
+compromised.
+WebSocket / WSS
+A lasting connection to the signaling service. WSS is the encrypted form. It carries room
+and connection-setup messages.
+Signaling
+The introduction step: create or join a room and exchange the information needed for a
+direct game connection. It does not execute game rules.
+WebRTC
+The connection used for game traffic between the players and the dedicated Godot
+authority.
+RPC
+Remote procedure call: a request to run a named Godot method in another process. For
+example, a client asks peer 1 to draw a card.
+Snapshot
+An authoritative update containing the current game state. Clients use it to update their
+displays.
+FSM
+Finite state machine: a fixed set of phases and allowed transitions. It prevents drawing or
+finishing an action in the wrong phase.
+The signaling service and the game authority are different programs. Moving the signaling script to a machine would not
+make that machine the rules authority.
+SDP describes a connection. ICE tries possible network paths. STUN helps discover a peer's public address. TURN relays
+traffic when a direct path fails; this build has no TURN fallback.
+
+
+--- PAGE 3 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+03 / 14
+02 / Words used by NixOS
+ Word
+Plain meaning here
+Nix package
+The ready-to-run Godot program, server scripts, native extension and imported
+resources.
+NixOS module
+A configuration file that declares which service should exist and how it should run.
+Evaluate
+Calculate the configuration and check its assertions. This does not start the service.
+Isolated module evaluation
+Check service and host-policy modules with dummy host settings instead of the real
+machine's configuration. It does not install an OS, start the service or boot a machine.
+Build
+Fetch inputs and create the package or system configuration. A build does not make that
+configuration live.
+Activate / switch
+Make a built NixOS system configuration live. Services and firewall rules can change at
+this step.
+Derivation
+Nix's recipe for building one output. A package recipe states its inputs and build steps.
+Nix store
+The read-only place where built outputs live. Change the source and rebuild; do not edit
+the installed output.
+systemd
+The service manager. It starts the game service, records its logs and restarts it after an
+exit.
+StateDirectory
+A systemd setting that provides writable files for the service. It does not save a running
+card match.
+DynamicUser
+A systemd-managed service identity. The game runs without administrator privileges.
+Generation / rollback
+A saved NixOS configuration, and the ability to select an earlier one. A rollback still
+restarts the match process.
+system.stateVersion
+The installed system's compatibility-default baseline. It is not a package pin or the
+current OS version; do not raise it automatically during an upgrade.
+The three steps are separate
+ evaluate -> build -> activate
+check settings   create output   use it on the machine
+In the Nix files, cfg means config.services.dutch-server. pkgs supplies packages; lib supplies helpers and option types.
+imports combines modules. callPackage supplies a recipe's named dependencies. mkIf cfg.enable adds the service
+only when it is enabled.
+Garbage collection (GC) removes unused Nix outputs. A GC root is a reference that protects an output from that
+cleanup; it is unrelated to the administrator account called root. Cleanup can remove eligible older generations, so review
+the rollback history you need to keep.
+
+
+--- PAGE 4 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+04 / 14
+03 / How people reach the authority
+Signaling service
+rooms + connection setup
+Human client A
+ transport ID > 1
+Human client B
+ transport ID > 1
+Game server
+ Godot peer 1
+rules + match state
+ no playable seat
+WebRTC: requests + updates
+Dashed: connection setup   Solid: gameplay traffic
+First, connect the peers
+Both the clients and the authority contact the existing Render signaling service. A room code tells the
+service which peers to introduce. They exchange connection descriptions and network candidates. These
+are often called SDP and ICE.
+Then, play through Godot
+After connection setup, gameplay uses WebRTC and Godot RPCs. The client sends an action request to
+peer 1. GameManager checks the sender and the current phase, changes the authoritative state, and
+broadcasts a snapshot.
+Responsibility
+Owner
+Rooms and connection introductions
+The Node signaling service
+Transport, registration and lobby data
+NetworkManager
+Cards, actions, turn phases and scores
+GameManager
+Unattended startup, dealing and room lifecycle
+The dedicated-server scene
+Every human chooses Join and enters the current room code. The dedicated process occupies no seat. With the default
+settings, two registered people trigger a five-second countdown; up to four can join before play starts.
+Keep old clients on the same signaling service
+Existing exports contain the Render endpoint. Changing only the server's signalingUrl cannot redirect
+those clients. In this guide, SIGNALING_ENDPOINT means the endpoint agreed by both sides.
+
+
+--- PAGE 5 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+05 / 14
+04 / What changed in the project
+ File
+Its job in this setup
+game_manager.gd
+Keeps the match FSM. Rejects requests before a mapped match
+exists, unknown senders, malformed arguments and hammers a
+person does not own.
+network_manager.gd
+Separates the authority from human seats, derives identity from the
+real sender, distributes the roster and counts valid rematch votes.
+server/dedicated_server.gd + .tscn
+Creates the room, waits for people, starts and deals without the 3D
+board, and exits when a fresh room is needed.
+server/project.godot
+Starts only the three required autoloads and the dedicated scene.
+nix/godot.nix + package.nix
+Package the exact engine and a small ready-to-run server project.
+nix/module.nix + example-vps.nix
+Define and enable the NixOS service. The example is an
+application module, not a disk installer.
+nix/host-policy.nix
+Declares access, journal, memory, build and cleanup limits for the
+small game VM. Private hardware and access details stay
+separate.
+server/tests/smoke_client.*
+Drive real clients through registration, invalid requests and normal
+turns.
+Two state machines have different jobs
+ Room: CONNECTING -> WAITING -> COUNTDOWN -> MATCH -> STOPPING
+Match: deal -> initial peek -> draw -> resolve -> end/interrupt
+The room FSM starts a match only after people register. The match FSM still owns the legal card actions.
+Dealing now happens in the dedicated scene because the original 3D board supplied that step. Four
+face-down cards go to each human; only real humans acknowledge their initial peeks.
+Normal client startup, the board and lobby UI, card values, deck logic and ability effects are reused. The shared
+networking changes also affect newly rebuilt player-hosted games, so that path remains a release regression check.
+
+
+--- PAGE 6 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+06 / 14
+05 / Choice: preserve the client contract
+Use the same engine and RPC interface
+Old clients already speak the current Godot protocol. Keeping it avoids a transport rewrite and lets them
+join the dedicated authority through their existing screens.
+Setting or code
+Reason and effect
+nix/godot.nix: version = "4.6.1"
+Packages the official engine used for the existing build era. The
+fetchurl hash checks the exact archive.
+autoPatchelfHook; stdenv.cc.cc.lib
+Adapt the downloaded Linux binary and its runtime library
+references for NixOS.
+dutchGodot ? callPackage ./godot.nix { }
+Selects this pinned engine explicitly. The distinct argument
+name avoids accidentally receiving the host's default godot
+package.
+Unchanged autoload paths and nine RPC
+declarations
+Keeps the methods that old peers can call, their annotations
+and their version-1 snapshot shape.
+Monotonic dedicated snapshot sequence
+Old clients retain their last applied sequence across rematches.
+Continuing the sequence prevents them from ignoring a new
+round's updates.
+Package only what the authority needs
+package.nix uses lib.fileset.toSource to include the shared rules, required audio preloads, dedicated
+scene, native WebRTC extension and its licenses. It leaves out the 3D art and client UI. The service runs
+with --headless --audio-driver Dummy.
+The recipe patches the native extension before import, supplies FONTCONFIG_FILE and the fontconfig
+library, then runs the editor import twice. The final pass must contain no SCRIPT ERROR or ERROR. The
+resulting read-only package already contains its imported resources and class cache.
+Rebuild when code changes
+ExecStart uses lib.getExe cfg.package. The launcher points to the built project, so a source edit alone
+does not update the running service.
+
+
+--- PAGE 7 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+07 / 14
+06 / Choice: make startup predictable
+The application module exposes a short set of options. This is the default enabled example; the full host
+configuration still owns its hardware, storage, network and administrative access.
+ services.dutch-server = {
+  enable = true;
+  minPlayers = 2;
+  startDelay = 5;
+  openFirewall = true;
+};
+Actual option
+What it controls
+enable
+Adds the service through mkIf. wantedBy = [ "multi-user.target" ] makes it
+part of normal boot startup.
+package
+Selects the ready-to-run output used by ExecStart. It defaults to
+package.nix.
+minPlayers = 2
+Allows 2..4. Becomes DUTCH_MIN_PLAYERS. Counts registered humans
+and sets the minimum for a rematch.
+startDelay = 5
+Allows 0..300 seconds. Becomes DUTCH_START_DELAY. Gives more
+people a short window to join.
+signalingUrl
+Becomes DUTCH_SIGNALING_URL. Defaults to the current Render
+service needed by old exports.
+openFirewall = true
+Adds this module's compatible UDP rule. It is not a game environment
+variable.
+What the process does by itself
+It creates one room and prints DUTCH_ROOM_CODE. It waits for the configured minimum, starts the
+match, deals the cards and sends regular updates. A rematch reinitializes the game. If the last person
+leaves, or a completed game has too few people for a rematch, the process exits so systemd can create a
+fresh room.
+The bootstrap supports at most four humans and has no bot-fill option in this deployment. Defaults remain three beers,
+ordinary card visibility and abilities enabled. No human-turn or initial-peek inactivity deadline was added.
+
+
+--- PAGE 8 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+08 / 14
+07 / Choice: run without administrator rights
+The game needs ordinary network sockets and writable settings files. It does not need a privileged login or
+permission to change the machine.
+systemd setting
+Reason and effect
+DynamicUser = true; User = "dutch-server"
+systemd manages the service identity. The game process
+does not run as an administrator.
+StateDirectory = "dutch-server"
+Provides the service's writable files. WorkingDirectory
+points to that managed location.
+HOME and XDG_* point to the state directory
+Keeps Godot settings, logs and caches outside the
+read-only package.
+ProtectSystem = "strict"; ProtectHome = true
+Makes the system view read-only and hides ordinary home
+directories. Managed state remains writable.
+PrivateTmp = true; UMask = "0077"
+Gives the process its own temporary area and restricts
+access to new files.
+NoNewPrivileges = true; CapabilityBoundingSet = ""
+Prevents gaining privileges and grants no Linux
+capabilities.
+ProtectKernelTunables; ProtectKernelModules;
+ProtectControlGroups
+Prevents changes to these host controls.
+RestrictNamespaces; LockPersonality
+Restricts additional process features that the game does
+not need.
+RestrictAddressFamilies includes AF_INET, AF_INET6,
+AF_UNIX, AF_NETLINK
+Allows network/local sockets and the interface discovery
+needed by ICE. AF_NETLINK is intentional.
+Persistent files do not mean a persistent match
+StateDirectory survives normal service restarts on an installed system. The cards and turns live in
+memory. Restarting, stopping or rolling back ends the current match and produces a new room when
+the service starts again.
+The stable logical state location is /var/lib/dutch-server. systemd may manage dynamic-user backing storage internally. Do
+not copy a transient numeric UID into configuration, and do not make the Nix store writable.
+
+
+--- PAGE 9 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+09 / 14
+08 / Host policy: access and resource limits
+The public host-policy.nix adds sensible limits for a small dedicated VM. It imports the application module.
+Hardware, disk identifiers, boot details, host identity and authorized keys remain in the private host
+configuration.
+Actual setting
+Reason and effect
+services.openssh.enable = true; openFirewall = true
+Provides SSH access and its host firewall allowance. The
+game's separate UDP policy remains in module.nix.
+PermitRootLogin = "no"; PasswordAuthentication =
+false; KbdInteractiveAuthentication = false
+Allows authorized-key login through an administrative
+account; disables direct root and password/interactive
+authentication.
+MaxAuthTries = 3; LoginGraceTime = 30
+Limits authentication attempts per connection and the time
+allowed to authenticate.
+networking.firewall.enable = true
+Enables the host firewall. This is separate from any
+provider firewall.
+nix.settings.allowed-users = [ "root" "@wheel" ]
+Restricts Nix-daemon use to the administrator role and the
+standard wheel administrative group.
+nix.settings.max-jobs = 1; cores = 1
+Runs one local build at a time and requests one core per
+build. It limits build pressure, not the game's network
+capacity.
+MemoryHigh = "256M"; MemoryMax = "768M"
+Starts memory pressure/reclaim above the soft level and
+sets a hard service ceiling. Hitting the hard limit can kill the
+game; systemd can then restart it.
+TasksMax = 256
+Limits the service's processes and threads.
+zramSwap.enable = true; memoryPercent = 50;
+algorithm = "zstd"
+Provides compressed swap in RAM, sized to half of
+physical RAM. It helps absorb memory pressure; it is not
+extra physical memory or saved game state.
+environment.systemPackages: gitMinimal, curl, ripgrep,
+htop
+Supplies small source, network, search and
+process-inspection tools. Installing Git does not make the
+deployed source copy a Git checkout.
+The memory and task caps are under systemd.services.dutch-server.serviceConfig and apply only while that service is
+enabled. The one-job/one-core settings belong to Nix builds. They are different controls with different purposes.
+Brief two- and four-client runs peaked at about 47.2 and 47.5 MiB for the service. An initial cold startup was recorded as
+172.4M by systemd, below MemoryHigh=256M. These are functional smoke-test observations, not a load test or a
+capacity guarantee.
+
+
+--- PAGE 10 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+10 / 14
+09 / Host policy: bounded logs and upkeep
+One controlled place for diagnostic messages
+Dedicated debug_log messages print to standard output, which systemd records in the journal.
+server/project.godot disables both ordinary and PC-specific Godot file logging and sets
+run/flush_stdout_on_print=true. A small match header is still written with WRITE at initialization, so it is
+replaced rather than appended indefinitely.
+services.journald.settings.Journal
+Effect
+Storage = "persistent"; SystemMaxUse = "200M"
+Keeps journal files across boots and sets their on-disk
+retention budget.
+RuntimeMaxUse = "50M"; SystemKeepFree = "1G"
+Sets a volatile journal budget and asks journald to leave
+disk space free. Other files can still use the disk.
+MaxRetentionSec = "14d"
+Expires old journal data. A size cap can remove entries
+sooner; fourteen days is not a guaranteed minimum
+history.
+Journald applies these budgets as files rotate; they are not exact filesystem quotas.
+Keep routine maintenance small and explicit
+Actual setting
+Reason and effect
+nix.gc.automatic = true; dates = "weekly"; options =
+"--delete-older-than 14d"
+Cleans eligible older generations and unused outputs
+weekly. The running generation is protected. Review
+needed rollback history; this does not guarantee a
+fourteen-day rollback window.
+nix.settings.auto-optimise-store = true
+Shares identical store files to reduce disk use. It is
+separate from garbage collection.
+boot.tmp.cleanOnBoot = true
+Cleans temporary files on boot; the managed application
+state directory is separate.
+services.qemuGuest.enable = true;
+services.fstrim.enable = true
+Enables VM integration and periodic unused-block
+reclamation for supported storage.
+time.timeZone = "UTC"
+Uses one consistent time zone for host logs.
+The installed system uses NixOS 26.11 and system.stateVersion=26.11. That stateVersion controls compatibility defaults;
+it does not pin packages and should not be raised automatically on upgrades. No automatic OS switch is scheduled.
+Review, build and activate OS updates in a maintenance window because activation can interrupt a match.
+
+
+--- PAGE 11 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+11 / 14
+10 / Choice: compatible networking and
+recovery
+Network policy follows the bundled extension
+ networking.firewall.allowedUDPPortRanges =
+  lib.mkIf cfg.openFirewall [ { from = 1024; to = 65535; } ];
+The shipped native WebRTC extension opens dynamic UDP sockets. It does not expose the newer
+bounded-port options. This module therefore declares the full unprivileged UDP range. That is a
+compatibility choice, not proof that every network needs every port.
+openFirewall=false suppresses this module's allowance. It does not change the extension's sockets or
+remove other firewall rules. A provider firewall or NAT is a separate layer. The service also needs
+outbound DNS, WSS and STUN. No inbound TCP game listener or TURN relay is added.
+Restart a failed or finished process
+Actual setting
+Reason and effect
+wants / after = [ "network-online.target" ]
+Orders startup after network setup. It does not prove that the
+signaling service is reachable.
+Restart = "always"; RestartSec = 15
+After any process exit, wait fifteen seconds and try again. A
+clean all-players-left exit also gets a fresh room.
+startLimitIntervalSec = 0
+Does not stop retrying after repeated failures. Read the journal
+if the service keeps failing.
+TimeoutStopSec = 15
+Bounds the time systemd waits for the process to stop.
+15-second WebSocket heartbeat; 120-second
+room deadline
+Keeps signaling active and exits when room setup fails. These
+are application timers, separate from systemd's restart delay.
+A manual systemctl stop remains stopped until a later start, boot or activation. The service manager's retry policy does not
+undo that operator action. Room codes change when a fresh process hosts a new room.
+
+
+--- PAGE 12 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+12 / 14
+11 / What the checks established
+Post-boot checks used two and four real Godot 4.6.1 clients with six original core files copied byte-for-byte
+from baseline 890f83b. A separate scene drove inputs and closed connections before exit. They reached
+the installed Linux authority through the unchanged signaling endpoint, real WebRTC and Godot RPCs.
+Check
+Observed result
+Engine, extension and imports
+The Linux package built; its checked final import passed. The isolated module
+evaluation reported no failed assertions.
+Two and four human seats
+Peer 1 occupied no seat. Each person received four face-down cards, leaving
+44 or 36 in the deck.
+Before-match requests
+Clients sent draw, buy, Jump-In and unowned-refuel commands in the lobby.
+They were rejected without preventing match startup.
+Invalid opening actions
+After an out-of-turn draw and absent-hammer request, a newer snapshot
+retained the same actor, draw phase and deck count, no pending card, three
+beers, zero money and empty cabinets.
+Normal play and data integrity
+Every client completed a turn and exited successfully. Each run covered a full
+cycle plus the next start. Hands, deck, discard and pending card still totaled
+52.
+Permanent service verification
+Required final check
+Status
+Installed persistent NixOS system
+Verified
+Booted again from the installed system
+Verified
+Automatic service recovery creates a new room
+Verified
+Original clients play after reboot: two and four
+Verified
+The baseline run also reached Jack's swap-completion path. This is protocol and logic evidence, not a visual test of the
+published game binaries. The separate opt-in Linux QA pipeline was not run.
+One Mac test client exited 139 while quitting after its final gameplay PASS; the cause was not established. The driver now
+closes outside the RPC callback and waits one second before quitting. Repeated two- and four-client runs all exited
+successfully. This does not prove published client shutdown was repaired. WebRTC and ObjectDB/resource cleanup
+messages remain known observations.
+
+
+--- PAGE 13 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+13 / 14
+12 / Normal maintenance
+Check whether the service is ready
+ systemctl status dutch-server
+journalctl -u dutch-server -f
+Look for a current DUTCH_ROOM_CODE and normal registration/start messages. Share the current code
+through the operator's usual channel. People use Join in their game. A room code from a past log is not a
+permanent address.
+Build and review an update before switching
+ nix-build ./nix -A server
+nix-instantiate --eval --strict --json \
+  --expr 'import ./nix/check.nix {}'
+sudo nixos-rebuild build
+sudo nixos-rebuild switch
+The package build checks the application. check.nix checks the application module in isolation; its dummy
+host settings are not an installation recipe. The host build uses the installed machine's complete
+configuration. switch activates that configuration and may interrupt a match.
+The deployed application source is a minimal persistent copy, not a full Git checkout. Do not assume git
+pull or baseline staging works there. Supply a new reviewed source copy, or replace it with a complete
+reviewed checkout, before rebuilding. Baseline staging with --revision requires a developer checkout with
+Git history.
+Keep the real hardware, storage, network and access settings in the private host configuration. Preserve a reviewed
+dependency revision and a known-good NixOS generation. The original 890f83b revision is the compatibility baseline, not
+a commit containing these new changes.
+Update OS sources or roll back deliberately
+ sudo nix-channel --update nixos
+Fetches sources from the configured NixOS 26.11 channel. Then build and switch as above in a maintenance window.
+Keep system.stateVersion unchanged.
+ sudo nixos-rebuild switch --rollback
+Activates the previous retained generation. A deleted generation is unavailable. Both a normal switch and a rollback can
+end the match.
+Stop, start or restart intentionally
+ sudo systemctl stop dutch-server
+sudo systemctl start dutch-server
+sudo systemctl restart dutch-server
+Use a maintenance window when people are playing. A restart loses the match. For a persistent disable,
+change the existing enable definition to false; do not add conflicting true/false definitions in different
+modules. Do not edit generated units or files in the Nix store.
+Administrative connection details belong in the operator's private records. GAME_SERVER is a placeholder for an
+authorized target, not a real host name published by this guide.
+
+
+--- PAGE 14 ---
+DUTCH / AUTHORITATIVE SERVER
+MAINTAINER GUIDE
+5 DEC 2026  /  VERIFIED SERVICE
+14 / 14
+13 / Limits and a short return checklist
+ Limit
+What it means for a maintainer
+Hidden cards are transmitted
+Snapshots contain all card identities and deck order. The server owns
+decisions, but modified clients can inspect information that the UI hides.
+Reconnect uses a display name
+A name is not a secret credential. Strong reconnect ownership needs a
+coordinated protocol/client update.
+Old second-round results UI
+New source resets the results flag. Old exports need rebuilding to show that
+second results overlay. Monotonic snapshots preserve the update sequence,
+not old UI code.
+One room per process
+There is no stable room registry, saved match database or multi-room
+scheduler. Render and public STUN remain dependencies; no TURN fallback is
+configured.
+When you return to this work
+Read README rules, AGENTS.md, the active implementation plan, nix/README.md and the validation
+record. Review source changes, run checks justified by those changes, then use the repository's normal
+commit and integration workflow. Do not close issues or infer permission for unrelated host work from this
+guide.
+Release checks still include the actual board UI, a three-human protocol run, exactly two visual peeks, full Queen/Jack
+and matching/mismatching Jump-In scenarios, Dutch scoring, disconnect-grace boundaries, rematch voting and newly
+rebuilt player-hosted games. The experimental QA script still requires its separate explicit opt-in.
+Public source identity
+The PDF attachment source-manifest.json contains SHA-256 values for the public implementation and host-policy files
+only. Baseline 890f83b is a compatibility reference. The manifest identifies this implementation independently of Git
+commit status and carries no private host configuration, address, account, room history or installation record.
+ 0a43eaf35d2e79d82f872f539335e86ea3f8fce00951a95da944fda307f4d22b
+Godot 4.6 WebRTC documentation | Godot dedicated-server documentation | Official Godot 4.6.1 release

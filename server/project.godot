@@ -1,0 +1,20 @@
+; Installed at the project root by the dedicated server package/staging helper.
+config_version=5
+
+[application]
+config/name="Dutch Dedicated Server"
+run/main_scene="res://server/dedicated_server.tscn"
+run/flush_stdout_on_print=true
+config/features=PackedStringArray("4.6", "GL Compatibility")
+
+[autoload]
+SettingsManager="*res://settings_manager.gd"
+GameManager="*res://game_manager.gd"
+NetworkManager="*res://network_manager.gd"
+
+[debug]
+file_logging/enable_file_logging=false
+file_logging/enable_file_logging.pc=false
+
+[rendering]
+renderer/rendering_method="gl_compatibility"

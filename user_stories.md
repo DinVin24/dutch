@@ -104,6 +104,8 @@
 
 ## Epic 9: Online Multiplayer Matchmaking [KAN-25]
 - [x] **Story**: As a player, I want to host private lobbies to play with my friends.
+- [x] **Story**: As an operator, I want an unprivileged NixOS Godot authority that existing WebRTC clients can join by room code, so that no player's device owns the match. The authority must occupy no seat, deal four face-down cards per human, validate remote player identities/actions, and document current protocol privacy and reconnect limits.
+- [x] **Story**: As a maintainer returning to this project, I want a permanently installed NixOS game VM with verified disk boot, automatic startup/recovery and two/four-client compatibility, plus public PDF and agent Markdown guides explaining the exact Nix decisions in plain language without private server details.
 
 ## Epic 12: Polarity Shift (Advanced Mechanics) [KAN-67]
 - [x] **Story**: As a player, I want to be able to use a 'Polarity Shift' ability to invert the game's win condition between Lowest Wins and Highest Wins. [KAN-69]

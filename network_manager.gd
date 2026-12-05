@@ -20,6 +20,10 @@ var rtc_connections: Dictionary = {} # id -> WebRTCPeerConnection
 var ws: WebSocketPeer = null
 var room_code: String = ""
 var is_connecting: bool = false
+# A dedicated authority participates in transport, but never occupies a human seat.
+var dedicated_server: bool = false
+var dedicated_minimum_players: int = 2
+var registration_validator: Callable
 
 # Multiplayer logging. Keep on by default for easier debugging.
 const MP_LOG_ENABLED := true
@@ -81,7 +85,12 @@ func set_local_player_name(new_name: String):
 
 func _connect_ws() -> bool:
 	ws = WebSocketPeer.new()
-	var err = ws.connect_to_url(SIGNALING_SERVER_URL)
+	if dedicated_server:
+		ws.heartbeat_interval = 15.0
+	var endpoint := OS.get_environment("DUTCH_SIGNALING_URL").strip_edges()
+	if endpoint.is_empty():
+		endpoint = SIGNALING_SERVER_URL
+	var err = ws.connect_to_url(endpoint)
 	if err != OK:
 		_emit_lobby_error("Could not connect to signaling server.")
 		return false
@@ -154,6 +163,9 @@ func _process(_delta: float):
 			var reason = ws.get_close_reason()
 			_mp_log("ws", "closed", {"code": code, "reason": reason})
 			ws = null
+			if dedicated_server:
+				_emit_lobby_error("Lost connection to signaling server.")
+				return
 			if room_code != "" and multiplayer.multiplayer_peer == null:
 				_emit_lobby_error("Lost connection to signaling server.")
 				leave_game()
@@ -212,7 +224,8 @@ func _initialize_webrtc_host():
 		_emit_lobby_error("Failed to create WebRTC host.")
 		return
 	multiplayer.multiplayer_peer = multiplayer_peer
-	players[1] = local_player_info
+	if not dedicated_server:
+		players[1] = local_player_info
 	players_updated.emit()
 
 func _initialize_webrtc_client(my_id: int, existing_peers: Array):
@@ -227,10 +240,15 @@ func _initialize_webrtc_client(my_id: int, existing_peers: Array):
 		_create_peer_connection(int(peer_id))
 
 func _create_peer_connection(peer_id: int):
+	if peer_id <= 0 or rtc_connections.has(peer_id):
+		return
 	var peer = WebRTCPeerConnection.new()
-	peer.initialize({
+	var err := peer.initialize({
 		"iceServers": [ {"urls": ["stun:stun.l.google.com:19302"]}]
 	})
+	if err != OK:
+		_emit_lobby_error("Failed to initialize native WebRTC.")
+		return
 	peer.session_description_created.connect(self._on_session_description_created.bind(peer_id))
 	peer.ice_candidate_created.connect(self._on_ice_candidate_created.bind(peer_id))
 	
@@ -245,7 +263,7 @@ func _create_peer_connection(peer_id: int):
 
 func _on_session_description_created(type: String, sdp: String, peer_id: int):
 	var peer = rtc_connections.get(peer_id)
-	if peer:
+	if peer and ws != null and ws.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		peer.set_local_description(type, sdp)
 		ws.send_text(JSON.stringify({
 			"type": type,
@@ -254,6 +272,8 @@ func _on_session_description_created(type: String, sdp: String, peer_id: int):
 		}))
 
 func _on_ice_candidate_created(media: String, index: int, name: String, peer_id: int):
+	if ws == null or ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return
 	ws.send_text(JSON.stringify({
 		"type": "candidate",
 		"to": peer_id,
@@ -267,7 +287,8 @@ func _on_ice_candidate_created(media: String, index: int, name: String, peer_id:
 func _on_player_connected(id: int):
 	_mp_log("peer_connected", "peer connected", {"id": id})
 	if _mp_is_host():
-		_register_player.rpc_id(id, local_player_info, 1)
+		if not dedicated_server:
+			_register_player.rpc_id(id, local_player_info, 1)
 		for existing_id in players:
 			if existing_id != 1:
 				_register_player.rpc_id(id, players[existing_id], existing_id)
@@ -281,6 +302,7 @@ func _on_player_disconnected(id: int):
 		players.erase(id)
 	player_disconnected.emit(id)
 	players_updated.emit()
+	_refresh_play_again_quorum()
 
 func _on_connected_ok():
 	_mp_log("connected_ok", "connected to server", {})
@@ -305,20 +327,50 @@ func _on_server_disconnected():
 
 @rpc("any_peer", "call_local", "reliable")
 func _register_player(info: Dictionary, explicit_id: int = -1):
-	var sender_id: int
-	if explicit_id != -1:
-		sender_id = explicit_id
-	else:
-		sender_id = multiplayer.get_remote_sender_id()
+	var sender_id := multiplayer.get_remote_sender_id()
+	var canonical_info := info.duplicate()
+	if multiplayer.is_server():
+		# The transport authenticates the peer ID; a client supplied ID never does.
 		if sender_id == 0:
 			sender_id = multiplayer.get_unique_id()
-	players[sender_id] = info
-	player_connected.emit(sender_id, info)
+		if explicit_id != -1 and explicit_id != sender_id:
+			_mp_log("rpc.register_player", "rejected forged registration", {"sender_id": sender_id, "claimed_id": explicit_id})
+			return
+		if dedicated_server and sender_id == 1:
+			return
+		canonical_info = {
+			"name": str(info.get("name", "Player")).strip_edges().left(32),
+			"is_host": sender_id == 1
+		}
+		if canonical_info["name"].is_empty():
+			canonical_info["name"] = "Player"
+		if dedicated_server and registration_validator.is_valid() and not registration_validator.call(sender_id, canonical_info):
+			_mp_log("rpc.register_player", "rejected unavailable seat", {"sender_id": sender_id})
+			call_deferred("_disconnect_rejected_peer", sender_id)
+			return
+	else:
+		if sender_id != 1 or explicit_id <= 0:
+			return
+		sender_id = explicit_id
+	if players.has(sender_id):
+		return # Duplicate registrations must not rename or rebind an active seat.
+	players[sender_id] = canonical_info
+	if multiplayer.is_server():
+		for peer_id in multiplayer.get_peers():
+			_register_player.rpc_id(peer_id, canonical_info, sender_id)
+	player_connected.emit(sender_id, canonical_info)
 	players_updated.emit()
 	_mp_log("rpc.register_player", "registered player", {
 		"sender_id": sender_id,
-		"name": info.get("name", "")
+		"name": canonical_info.get("name", "")
 	})
+
+func _disconnect_rejected_peer(peer_id: int) -> void:
+	if multiplayer_peer != null:
+		multiplayer_peer.remove_peer(peer_id)
+	if rtc_connections.has(peer_id):
+		rtc_connections[peer_id].close()
+		rtc_connections.erase(peer_id)
 
 @rpc("any_peer", "call_local", "reliable")
 func sync_match_settings(settings: Dictionary):
@@ -336,6 +388,7 @@ func start_match(total_players: int, deck_seed: int):
 	GameManager.is_multiplayer = true
 	GameManager.pending_mp_player_count = clampi(total_players, 2, 4)
 	GameManager.pending_match_seed = deck_seed
+	GameManager._mp_game_over_scores_applied = false
 	play_again_votes.clear()
 	game_started.emit()
 
@@ -343,29 +396,41 @@ func start_match(total_players: int, deck_seed: int):
 func vote_play_again() -> void:
 	if not multiplayer.is_server():
 		return
+	if GameManager.current_state != GameManager.GameState.GAME_OVER:
+		return
 	var sender_id = multiplayer.get_remote_sender_id()
 	if sender_id == 0:
 		sender_id = multiplayer.get_unique_id()
+	if not players.has(sender_id) or not GameManager.peer_to_idx.has(sender_id):
+		return
+	if dedicated_server and players.size() < dedicated_minimum_players:
+		return
 	
 	if not play_again_votes.has(sender_id):
 		play_again_votes.append(sender_id)
 		_mp_log("vote_play_again", "peer voted", {"peer": sender_id, "votes": play_again_votes})
-		
-		# Check how many humans are in the game
-		var human_count := 0
-		for p in GameManager.players_info:
-			if not p.get("is_bot", false):
-				human_count += 1
-		
-		# Notify all clients about the updated vote count
-		update_play_again_status.rpc(play_again_votes.size(), human_count)
-		
-		if play_again_votes.size() >= human_count:
-			play_again_votes.clear()
-			var total := GameManager.num_players
-			var rng := RandomNumberGenerator.new()
-			rng.randomize()
-			start_match.rpc(total, rng.randi())
+	_refresh_play_again_quorum()
+
+func _refresh_play_again_quorum() -> void:
+	if not multiplayer.is_server() or GameManager.current_state != GameManager.GameState.GAME_OVER:
+		return
+	var eligible_peers: Array = []
+	for peer_id in GameManager.peer_to_idx.keys():
+		var player_idx: int = int(GameManager.peer_to_idx[peer_id])
+		if players.has(peer_id) and not GameManager.players_info[player_idx].get("is_bot", false):
+			eligible_peers.append(peer_id)
+	for voted_peer in play_again_votes.duplicate():
+		if not eligible_peers.has(voted_peer):
+			play_again_votes.erase(voted_peer)
+	var human_count := eligible_peers.size()
+	update_play_again_status.rpc(play_again_votes.size(), human_count)
+	var minimum_votes := dedicated_minimum_players if dedicated_server else 1
+	if human_count >= minimum_votes and play_again_votes.size() >= human_count:
+		play_again_votes.clear()
+		var total: int = eligible_peers.size() if dedicated_server else GameManager.num_players
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		start_match.rpc(total, rng.randi())
 
 @rpc("authority", "call_local", "reliable")
 func update_play_again_status(voted_count: int, total_humans: int) -> void:

@@ -125,6 +125,10 @@ const DEBUG_LOG_PATH := "user://game_debug.log"
 func debug_log(category: String, message: String) -> void:
 	var line := "[%s] [%s] %s" % [Time.get_datetime_string_from_system(), category, message]
 	last_debug_event = "%s: %s" % [category, message]
+	if NetworkManager.dedicated_server:
+		# The service journal owns server log retention; avoid a second growing file.
+		print(line)
+		return
 	var file := FileAccess.open(DEBUG_LOG_PATH, FileAccess.READ_WRITE)
 	if file == null:
 		file = FileAccess.open(DEBUG_LOG_PATH, FileAccess.WRITE)
@@ -262,7 +266,10 @@ func initialize_game(p_count: int = 4):
 	peer_to_idx.clear()
 	idx_to_peer.clear()
 	_mp_initial_peek_done.clear()
-	_mp_sync_seq = 0
+	# Existing exports keep their last snapshot sequence across Play Again.
+	# A dedicated authority therefore uses one monotonic sequence for its room.
+	if not NetworkManager.dedicated_server:
+		_mp_sync_seq = 0
 	_mp_last_applied_sync_seq = -1
 	_mp_game_over_scores_applied = false
 	_mp_sync_prev_cur = -1
@@ -587,17 +594,44 @@ func _on_deck_reshuffled():
 @rpc("any_peer", "call_local", "reliable")
 func request_action(action: String, args: Dictionary = {}):
 	var player_idx = 0 # Default to 0 for local
-	
-	if is_multiplayer:
-		if not multiplayer.is_server():
+	# A transport can already receive RPCs while the lobby has not initialized
+	# a match. Never treat those remote calls as offline player-zero actions.
+	var has_online_transport := multiplayer.multiplayer_peer != null \
+		and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
+	if has_online_transport:
+		if not multiplayer.is_server() or not is_multiplayer:
 			return # Only the server processes requests
 		var sender_id = multiplayer.get_remote_sender_id()
 		if sender_id == 0:
 			sender_id = multiplayer.get_unique_id()
 		player_idx = peer_to_idx.get(sender_id, -1)
-		
-	if player_idx == -1 and action != "start_jump_in" and action != "validate_jump_in":
+	elif is_multiplayer or multiplayer.get_remote_sender_id() != 0:
 		return
+		
+	if player_idx == -1:
+		return
+	# Validate RPC argument types before calling typed gameplay helpers. Authority
+	# must also verify ownership: play_ability() is used directly by local bots.
+	var integer_arguments: Array[String] = []
+	if action in ["swap_drawn", "validate_jump_in"]:
+		integer_arguments = ["card_idx"]
+	elif action == "complete_swap_ability":
+		integer_arguments = ["p1", "c1", "p2", "c2"]
+	for key in integer_arguments:
+		if not args.has(key) or not (args[key] is int):
+			return
+	if action == "play_ability":
+		var ability_id: Variant = args.get("ability_id")
+		if not (ability_id is String) or ability_id == "" or not players_info[player_idx].abilities.has(ability_id):
+			return
+		for key in ["target_idx", "slot_idx"]:
+			if args.has(key) and not (args[key] is int):
+				return
+		var target_idx: int = int(args.get("target_idx", -1))
+		if target_idx != -1 and not _is_valid_player_index(target_idx):
+			return
+		if ability_id in ["bottoms_up", "boulder", "skip", "inflation", "half_off", "shuffle", "jumpscare"] and target_idx == -1:
+			return
 		
 	print("GameManager: Received request ", action, " from player ", player_idx)
 	
