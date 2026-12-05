@@ -18,7 +18,7 @@ those separate columns do not exist. Now In Review with PR #78. Git identity unc
 - [x] Review and regress initial-peek elimination/expiry, unknown texture and saved URL case fixes.
 - [x] Focused token/reconnect, Nix package/proxy runtime and final validation.
 - [x] Document coordinated rebuild, single-match operation and operator activation steps.
-- [/] Conventional Commit and PR #78 to develop; first CI test/build run passed, final validation/test commit awaiting CI.
+- [x] Conventional Commits and PR #78 to develop; implementation and validation CI passed. Latest documentation-head checks are recorded in the PR.
 - [ ] Lead acceptance/integration; no merge or GitHub issue closure authorized by this task.
 
 Lead explicitly authorized Linux experimental QA in GitHub Actions on 2026-12-06.

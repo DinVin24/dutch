@@ -406,6 +406,9 @@ configuration, uses loopback test ports and verified temporary certificate trust
 and cleans up its own processes without activating a system generation. The
 record distinguishes these runtime checks from production ACME and visual play.
 No additional actionable blocker was found in this bounded read-only review.
-The integration agent's final runs passed; CI must still check the final
-follow-up commit after it is pushed. No further commands or runtime tests were
-executed by the Validator for this final review.
+The integration agent's final runs passed.
+[CI run 47578808717](https://github.com/DinVin24/dutch/actions/runs/47578808717)
+then passed both Linux tests and Windows/Web/Android builds for validation commit
+003ae26, including the live reconnect scenario. Latest documentation-head checks
+remain visible on PR #78. No further commands or runtime tests were executed by
+the Validator for this final review.
