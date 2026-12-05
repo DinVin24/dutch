@@ -300,3 +300,11 @@ Baseline: `964582d`. The Lead requested university-project simplicity. This repl
 - [x] Obtain focused Validator review and record the scoped results and remaining limits in `task.md`/`walkthrough.md`.
 
 Persistent OS, hardware, provider boot controls, and authorized SSH remain operator prerequisites. Reproducibility fixes source/package/configuration inputs, not card randomness, reachability, or hardware. Do not partition, reboot automatically, change gameplay, enable QEMU, or run experimental game QA. Preserve unrelated texture/Jira files; commit only scoped changes with the requested attribution, without pushing or merging.
+
+## Corrective slice: stable model texture imports
+
+Baseline: merged `develop` at `c1d9b95`; branch `codex/fix-model-texture-imports`. The existing waiver covers this cleanup. Scope: two asset repairs and this plan; no gameplay, server, broad texture-policy, or report changes.
+
+- [x] Change the chicken GLB image URI from missing `skin.bmp` to existing `chicken.bmp`, preserving all mesh data and BIN chunk bytes; retain the board's existing material behavior.
+- [x] Stabilize `assets/models/animatii/take_3DModel.jpg.import` using Godot's VRAM-compressed metadata consistent with the sibling generated textures.
+- [x] Verify a fresh Godot import and a repeated import report no missing chicken texture, preserve the GLB geometry/BIN content, and produce no additional tracked asset mutations after the scoped metadata is accepted.

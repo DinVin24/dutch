@@ -224,3 +224,19 @@ enable SSH. These helpers were not used for a new VPS deployment or production
 activation. Failed builds leave the running store-based game unchanged, but
 uploaded source is already replaced; ordinary NixOS rollback does not restore
 that source. No game tests or experimental QA were rerun for this helper slice.
+
+## Model texture cleanup
+
+The chicken GLB referenced missing `skin.bmp`; its URI now points to the existing
+`chicken.bmp` already applied by the board. JSON comparison found only that URI
+change, and the BIN chunk stayed byte-for-byte identical. The take-animation
+texture's existing Godot-generated VRAM compression settings are now retained
+in version control, matching its sibling textures rather than being reset.
+
+Godot 4.6.1 passed two full-project imports and fresh/repeated imports of an
+isolated model fixture without errors. The imported chicken mesh had a loaded,
+nonempty albedo texture. Import metadata remained byte-for-byte unchanged on
+repeat, and no other tracked assets changed. Gameplay and server code are
+unchanged; unrelated untracked Jira reconstruction files are preserved.
+Independent review also confirmed GLB alignment, identical BIN bytes and import
+parameters matching the stable sibling texture. PR checks record the later CI result.
