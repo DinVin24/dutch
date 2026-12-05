@@ -35,7 +35,10 @@ func _ready():
 
 	var host_btn = $LeftMargin/VBox/SetupPanel/HBoxConnection/HostButton
 	var join_btn = $LeftMargin/VBox/SetupPanel/HBoxConnection/JoinButton
-	host_btn.pressed.connect(_on_host_pressed)
+	host_btn.hide()
+	$LeftMargin/VBox/SetupPanel/HBoxConnection/OrLabel.hide()
+	code_edit.placeholder_text = "wss://your-server/"
+	code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	join_btn.pressed.connect(_on_join_pressed)
 	start_button.pressed.connect(_on_start_pressed)
 	$LeftMargin/VBox/BackButton.pressed.connect(_on_back_pressed)
@@ -47,18 +50,17 @@ func _ready():
 	beers_spinbox.value_changed.connect(_on_settings_changed)
 	visibility_option.item_selected.connect(_on_settings_changed)
 
-	_register_arcade_button(host_btn, "HOST_SESSION", "HOST_SESSION")
-	_register_arcade_button(join_btn, "JOIN_SESSION", "JOIN_SESSION")
+	_register_arcade_button(join_btn, "JOIN_SERVER", "JOIN_SERVER")
 	_register_arcade_button($LeftMargin/VBox/BackButton, "[ BACK_TO_MENU ]", "[ BACK_TO_MENU ]")
 	_register_arcade_button(start_button, "> START_MATCH <", "> START_MATCH <")
-	_register_arcade_button(copy_code_button, "COPY_CODE", "COPY_CODE")
+	_register_arcade_button(copy_code_button, "COPY_URL", "COPY_URL")
 
 	_clear_status()
 	var saved_name := SettingsManager.get_player_name()
 	if saved_name != "":
 		name_edit.text = saved_name
 	var saved_code := SettingsManager.get_last_room_code()
-	if saved_code != "":
+	if NetworkManager.is_valid_endpoint(saved_code):
 		code_edit.text = saved_code
 	$LeftMargin/VBox/SetupPanel/StatsLabel.text = "STAT_WINS // " + str(SettingsManager.get_matches_won())
 	name_edit.grab_focus()
@@ -99,6 +101,8 @@ func _set_status(message: String) -> void:
 	status_label.text = message
 
 func _on_lobby_error(message: String) -> void:
+	setup_panel.show()
+	active_lobby_panel.hide()
 	_set_status(message)
 
 func _register_arcade_button(btn: Button, original: String, hover: String):
@@ -121,21 +125,6 @@ func _on_arcade_mouse_exited(btn: Button):
 func _play_click():
 	glitch_player.play_glitch_click()
 
-func _on_host_pressed():
-	_play_click()
-	NetworkManager.mp_log("ui.lobby", "host pressed", {"name": name_edit.text.strip_edges()})
-	if name_edit.text.strip_edges() == "":
-		_set_status("Enter a username.")
-		name_edit.grab_focus()
-		return
-	_clear_status()
-	var player_name: String = name_edit.text.strip_edges()
-	SettingsManager.set_player_name(player_name)
-	NetworkManager.set_local_player_name(player_name)
-	if NetworkManager.host_game():
-		NetworkManager.mp_log("ui.lobby", "host_game ok -> transition", {})
-		_transition_to_lobby(true)
-
 func _on_join_pressed():
 	_play_click()
 	NetworkManager.mp_log("ui.lobby", "join pressed", {"name": name_edit.text.strip_edges(), "code": code_edit.text.strip_edges()})
@@ -144,7 +133,7 @@ func _on_join_pressed():
 		name_edit.grab_focus()
 		return
 	if code_edit.text.strip_edges() == "":
-		_set_status("Enter a room code (or host LAN IP).")
+		_set_status("Enter the secure server URL.")
 		code_edit.grab_focus()
 		return
 	_clear_status()
@@ -155,24 +144,17 @@ func _on_join_pressed():
 		NetworkManager.mp_log("ui.lobby", "join_game started -> transition", {})
 		_transition_to_lobby(false)
 
-func _transition_to_lobby(is_host: bool):
+func _transition_to_lobby(_is_host: bool):
 	setup_panel.hide()
 	active_lobby_panel.show()
 	_clear_status()
-
-	if is_host:
-		_refresh_host_room_label()
-		copy_code_button.show()
-		start_button.show()
-		start_hint_label.show()
-		_enable_settings(true)
-	else:
-		room_code_label.text = "Connected to Host"
-		copy_code_button.hide()
-		start_button.hide()
-		start_hint_label.hide()
-		_enable_settings(false)
-
+	room_code_label.text = "Server: " + NetworkManager.get_room_code()
+	room_code_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	copy_code_button.show()
+	start_button.hide()
+	start_hint_label.show()
+	settings_container.hide()
+	_enable_settings(false)
 	_update_lobby_ui()
 
 func _enable_settings(enabled: bool):
@@ -202,44 +184,13 @@ func _update_lobby_ui():
 		beers_spinbox.value = s.get("beers", 3)
 		visibility_option.selected = s.get("cards_visibility", 0)
 
-	if NetworkManager.local_player_info["is_host"]:
-		_refresh_host_room_label()
-		var h = _human_player_count()
-		var can_start = h >= 2
-		start_button.disabled = not can_start
-		if can_start:
-			start_hint_label.text = "Ready: %d human(s). Toggle bots to pad to 4 seats." % h
-		else:
-			start_hint_label.text = "Need at least 2 human players to start."
+	start_hint_label.text = "The server starts automatically when enough players join (%d connected)." % players.size()
 
 func _on_settings_changed(_val = null):
-	if NetworkManager.local_player_info["is_host"]:
-		var new_settings = {
-			"no_abilities": abilities_check.button_pressed,
-			"fill_bots": fill_bots_check.button_pressed,
-			"beers": int(beers_spinbox.value),
-			"cards_visibility": visibility_option.selected
-		}
-		NetworkManager.mp_log("ui.lobby", "host settings changed", {"settings": new_settings})
-		NetworkManager.sync_match_settings.rpc(new_settings)
+	pass # The dedicated server owns match configuration.
 
 func _on_start_pressed():
-	if not NetworkManager.local_player_info["is_host"]:
-		return
-	var h = _human_player_count()
-	if h < 2:
-		return
-	_play_click()
-	NetworkManager.mp_log("ui.lobby", "start pressed", {"human_players": h, "fill_bots": fill_bots_check.button_pressed})
-	_on_settings_changed()
-	var fill = fill_bots_check.button_pressed
-	var total: int = 4 if fill else h
-	total = clampi(total, 2, 4)
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	var deck_seed: int = rng.randi()
-	NetworkManager.mp_log("ui.lobby", "start_match rpc", {"total_players": total, "seed": deck_seed})
-	NetworkManager.start_match.rpc(total, deck_seed)
+	pass # Dedicated matches start after the server's player countdown.
 
 func _on_game_started():
 	SceneLoader.change_scene("res://game_board_3d.tscn")
@@ -248,7 +199,7 @@ func _on_server_disconnected():
 	NetworkManager.mp_log("ui.lobby", "server_disconnected signal", {})
 	setup_panel.show()
 	active_lobby_panel.hide()
-	_clear_status()
+	_set_status("Connection lost. Join the same server within 15 seconds to recover your seat.")
 	name_edit.grab_focus()
 	NetworkManager.leave_game()
 
@@ -258,8 +209,7 @@ func _on_host_lan_ip_updated(_ip: String):
 
 func _refresh_host_room_label():
 	var code = NetworkManager.get_room_code()
-	var host_ip = NetworkManager.get_detected_host_lan_ip()
-	room_code_label.text = "Room Code: %s | Host IP: %s" % [code, host_ip]
+	room_code_label.text = "Server: %s" % code
 
 func _on_copy_code_pressed():
 	_play_click()
@@ -268,7 +218,7 @@ func _on_copy_code_pressed():
 	DisplayServer.clipboard_set(code)
 	copy_code_button.text = "> COPIED <"
 	await get_tree().create_timer(2.0).timeout
-	copy_code_button.text = "COPY_CODE"
+	copy_code_button.text = "COPY_URL"
 
 func _on_back_pressed():
 	_play_click()

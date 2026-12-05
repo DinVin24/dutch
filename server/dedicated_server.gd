@@ -8,7 +8,6 @@ var minimum_players: int = 2
 var maximum_players: int = 4
 var start_delay_sec: float = 5.0
 var countdown_deadline_msec: int = 0
-var connect_deadline_msec: int = 0
 var next_snapshot_msec: int = 0
 
 func _ready() -> void:
@@ -28,9 +27,10 @@ func _ready() -> void:
 	GameManager.assistant_lm_enabled = false
 	GameManager.show_game_assistant = false
 	GameManager.dev_console_enabled = false
-	connect_deadline_msec = Time.get_ticks_msec() + 120000
 	if not NetworkManager.host_game():
-		_stop("Could not begin room creation.", 1)
+		_stop("Could not start the loopback listener.", 1)
+	else:
+		lifecycle = Lifecycle.WAITING
 
 func _env_int(key: String, fallback: int, lower: int, upper: int) -> int:
 	var value := OS.get_environment(key)
@@ -44,14 +44,7 @@ func _env_int(key: String, fallback: int, lower: int, upper: int) -> int:
 
 func _process(_delta: float) -> void:
 	var now := Time.get_ticks_msec()
-	if lifecycle == Lifecycle.CONNECTING:
-		if not NetworkManager.room_code.is_empty() and NetworkManager.multiplayer_peer != null:
-			lifecycle = Lifecycle.WAITING
-			print("DUTCH_ROOM_CODE=%s" % NetworkManager.room_code)
-			_on_players_updated()
-		elif now >= connect_deadline_msec:
-			_stop("Timed out waiting for signaling room.", 1)
-	elif lifecycle == Lifecycle.COUNTDOWN and now >= countdown_deadline_msec:
+	if lifecycle == Lifecycle.COUNTDOWN and now >= countdown_deadline_msec:
 		_start_match()
 	elif lifecycle == Lifecycle.MATCH:
 		# Periodic snapshots also carry disconnect grace and non-state-changing actions.
@@ -65,8 +58,7 @@ func _can_register_player(peer_id: int, info: Dictionary) -> bool:
 	if NetworkManager.players.size() >= maximum_players:
 		return false
 	if lifecycle == Lifecycle.MATCH:
-		# Existing builds reconnect by display name. This is not a secret credential.
-		return GameManager._find_pending_disconnect_player_idx_by_name(str(info["name"])) >= 0
+		return int(info.get("reconnect_idx", -1)) >= 0
 	if lifecycle not in [Lifecycle.WAITING, Lifecycle.COUNTDOWN]:
 		return false
 	for registered in NetworkManager.players.values():
@@ -79,9 +71,7 @@ func _on_players_updated() -> void:
 		return
 	var count := NetworkManager.players.size()
 	if lifecycle == Lifecycle.MATCH:
-		if count == 0:
-			_stop("All players left; restart with a fresh room.", 0)
-		elif count < minimum_players and GameManager.current_state == GameManager.GameState.GAME_OVER:
+		if count < minimum_players and GameManager.current_state == GameManager.GameState.GAME_OVER:
 			_stop("Too few players remain for a rematch; restart with a fresh room.", 0)
 		return
 	if count < minimum_players:
@@ -98,15 +88,14 @@ func _start_match() -> void:
 		lifecycle = Lifecycle.WAITING
 		return
 	lifecycle = Lifecycle.MATCH
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	NetworkManager.start_match.rpc(count, rng.randi())
+	NetworkManager.start_match.rpc(count)
 
 func _on_game_started() -> void:
 	if lifecycle == Lifecycle.STOPPING:
 		return
 	lifecycle = Lifecycle.MATCH
 	GameManager.initialize_game(NetworkManager.players.size())
+	NetworkManager.bind_match_tokens()
 	print("DUTCH_MATCH_STARTED=%d" % GameManager.num_players)
 
 func _on_game_state_changed(new_state: int) -> void:
