@@ -1,4 +1,4 @@
-{ pkgs ? import <nixpkgs> { } }:
+{ pkgs ? import (import ./nixpkgs.nix) { } }:
 let
   evaluated = import (pkgs.path + "/nixos/lib/eval-config.nix") {
     system = "x86_64-linux";

@@ -245,6 +245,8 @@ Monotonic dedicated snapshot sequence
 Old clients retain their last applied sequence across rematches.
 Continuing the sequence prevents them from ignoring a new
 round's updates.
+nix/nixpkgs.nix also fixes the package collection shared by standalone builds, checks and the setup helper. The ready
+deployment.nix module selects that pinned game package.
 Package only what the authority needs
 package.nix uses lib.fileset.toSource to include the shared rules, required audio preloads, dedicated
 scene, native WebRTC extension and its licenses. It leaves out the 3D art and client UI. The service runs
@@ -536,45 +538,34 @@ DUTCH / AUTHORITATIVE SERVER
 MAINTAINER GUIDE
 5 DEC 2026  /  VERIFIED SERVICE
 13 / 14
-12 / Normal maintenance
-Check whether the service is ready
+12 / Deploy and maintain simply
+One import, then one command
+Start with an installed x86_64 NixOS 26.11 VPS and working SSH/sudo access. Add
+/srv/dutch/nix/deployment.nix to the existing host imports once, keeping the real hardware, boot, network
+and account configuration.
+ python3 deploy/deploy.py SSH_TARGET
+Run this from a committed local checkout. Use the Python 3 executable and SSH target appropriate to
+your workstation. The upload helper replaces its directory trees under /srv/dutch with the selected
+committed sources; keep private files elsewhere. setup.sh resolves the shared Nixpkgs pin, calls
+nixos-rebuild switch and prints the room code. Nix builds before activation.
+Run the same command for an update. Select an older or specific committed revision when required:
+ python3 deploy/deploy.py SSH_TARGET --revision COMMIT
+The ready-to-import module selects the pinned game package. nix/nixpkgs.nix fixes the package collection, and godot.nix
+fixes Godot 4.6.1. The source copy contains neither private host configuration nor Git history. Read nix/DEPLOYMENT.md
+for the short setup instructions.
+Use normal NixOS tools on the VPS
  systemctl status dutch-server
-journalctl -u dutch-server -f
-Look for a current DUTCH_ROOM_CODE and normal registration/start messages. Share the current code
-through the operator's usual channel. People use Join in their game. A room code from a past log is not a
-permanent address.
-Build and review an update before switching
- nix-build ./nix -A server
-nix-instantiate --eval --strict --json \
-  --expr 'import ./nix/check.nix {}'
-sudo nixos-rebuild build
-sudo nixos-rebuild switch
-The package build checks the application. check.nix checks the application module in isolation; its dummy
-host settings are not an installation recipe. The host build uses the installed machine's complete
-configuration. switch activates that configuration and may interrupt a match.
-The deployed application source is a minimal persistent copy, not a full Git checkout. Do not assume git
-pull or baseline staging works there. Supply a new reviewed source copy, or replace it with a complete
-reviewed checkout, before rebuilding. Baseline staging with --revision requires a developer checkout with
-Git history.
-Keep the real hardware, storage, network and access settings in the private host configuration. Preserve a reviewed
-dependency revision and a known-good NixOS generation. The original 890f83b revision is the compatibility baseline, not
-a commit containing these new changes.
-Update OS sources or roll back deliberately
- sudo nix-channel --update nixos
-Fetches sources from the configured NixOS 26.11 channel. Then build and switch as above in a maintenance window.
-Keep system.stateVersion unchanged.
- sudo nixos-rebuild switch --rollback
-Activates the previous retained generation. A deleted generation is unavailable. Both a normal switch and a rollback can
-end the match.
-Stop, start or restart intentionally
- sudo systemctl stop dutch-server
-sudo systemctl start dutch-server
-sudo systemctl restart dutch-server
-Use a maintenance window when people are playing. A restart loses the match. For a persistent disable,
-change the existing enable definition to false; do not add conflicting true/false definitions in different
-modules. Do not edit generated units or files in the Nix store.
-Administrative connection details belong in the operator's private records. GAME_SERVER is a placeholder for an
-authorized target, not a real host name published by this guide.
+sudo journalctl -u dutch-server -f
+sudo nixos-rebuild switch --rollback
+Players use Join with the current room code. Restart or rollback ends the in-memory match and produces
+a new room. Rollback activates a retained NixOS generation; it does not restore uploaded source.
+Redeploy the previous commit before a later rebuild if you want to retain that version.
+Scope of the new helpers
+Local upload checks cover committed-source selection and SSH target handling. The shared Nix pin and package/module
+evaluation were checked separately. The new helpers have not been activated on the existing VPS or exercised on a fresh
+VPS. Earlier installed-host and client results remain the runtime evidence.
+SSH_TARGET and COMMIT are placeholders. Keep actual connection details and host configuration in private operator
+records.
 
 --- PAGE 14 ---
 DUTCH / AUTHORITATIVE SERVER
@@ -607,8 +598,8 @@ Release checks still include the actual board UI, a three-human protocol run, ex
 and matching/mismatching Jump-In scenarios, Dutch scoring, disconnect-grace boundaries, rematch voting and newly
 rebuilt player-hosted games. The experimental QA script still requires its separate explicit opt-in.
 Public source identity
-The PDF attachment source-manifest.json contains SHA-256 values for the public implementation and host-policy files
+The PDF attachment source-manifest.json contains SHA-256 values for public game, Nix and deployment source files
 only. Baseline 890f83b is a compatibility reference. The manifest identifies this implementation independently of Git
 commit status and carries no private host configuration, address, account, room history or installation record.
- ecd609d15bd1236fa10e86cae442b5bfc711e674d6fa49c7593c9b30150271db
+ 631090a1209fdaad110aed96fdbfad5490775c10b362c6e0465e46ca90f8cecf
 Godot 4.6 WebRTC documentation | Godot dedicated-server documentation | Official Godot 4.6.1 release

@@ -4,15 +4,11 @@ This module runs the current game's rules engine in a headless Godot **4.6.1**
 process. It uses the repository's existing Linux WebRTC GDExtension and the same
 RPC paths, signatures and snapshot format as client revision `890f83b`.
 
-For a new VPS, start with the [complete deployment guide](DEPLOYMENT.md). It
-transfers an exact local committed revision without requiring a published branch,
-verifies an immutable NixOS 26.11 source archive, and uses the same explicit
-Nixpkgs pin for package checks and host rebuilds. It also covers private host
-configuration, first disk boot, client checks, updates and rollback.
-
-The short build examples below describe the module. Unqualified commands use
-the invoking environment's Nixpkgs; use the explicit pinned commands in the
-deployment guide when reproducing a deployment.
+For a new VPS, use the [short deployment instructions](DEPLOYMENT.md): one
+module import and `python3 deploy/deploy.py YOUR_SSH_TARGET`. The two small scripts
+upload committed source and call the normal NixOS build/activation tools.
+Package builds and checks use the shared [`nixpkgs.nix`](nixpkgs.nix) pin by default.
+The detailed notes below explain the application module and its limits.
 
 ## Protocol and client connection
 
@@ -164,15 +160,12 @@ Do not import `nix/check.nix` into the host. Its fake container/root settings
 exist only to evaluate the modules without a particular machine. Evaluation
 is a configuration check, not an installation or a boot test.
 
-The [new-VPS procedure](DEPLOYMENT.md#3-pin-nixpkgs-independently-of-channels)
-persists a versioned Nixpkgs source path instead of following a mutable channel.
-For that procedure, `nix-channel --update` does not advance the pin; review and
-change the archive/source pin deliberately. Existing channel-managed hosts
-still need their own reviewed update policy. The engine archive remains
-independently pinned to 4.6.1. `sudo nixos-rebuild switch --rollback` activates the previous retained
-generation and can interrupt a running match. A deleted generation is no longer
-a rollback option. Use the [pinned update and rollback commands](DEPLOYMENT.md#10-update-or-roll-back-with-the-recorded-inputs)
-for the new deployment path.
+The [deployment helper](DEPLOYMENT.md) passes the shared Nixpkgs pin to
+`nixos-rebuild`; `nix-channel --update` does not change that checked-in pin.
+Use NixOS's normal `nixos-rebuild switch --rollback` to select the previous
+retained generation. It can interrupt a running match, and garbage-collected
+generations are unavailable. Redeploy an older Git commit if subsequent rebuilds
+should use its source too.
 
 ## Focused verification
 

@@ -200,3 +200,27 @@ Historical Mac test results above remain evidence of those runs, not a local
 setup requirement. This refinement ran no target Nix commands, new VPS operations,
 game tests or experimental QA, and changed no runtime or PDF artifacts. The
 18-block/mock-launcher checks above belong to the initial guide version.
+
+## Minimal deployment helpers
+
+The final university-scoped implementation uses `deploy/deploy.py`,
+`deploy/setup.sh` and `nix/deployment.nix`, with the shared fixed source in
+`nix/nixpkgs.nix`. Independent review confirmed committed-source upload,
+matching setup-script selection, quoted SSH execution, installed-host checks,
+the one-time application import and current systemd-invocation room readiness.
+The upload replaces the selected source trees; private files must remain outside
+that destination. It is not a custom transactional release manager.
+
+Both local unit tests passed: the real temporary Git archive retained committed
+bytes while excluding dirty/untracked private fixtures and Git metadata, and
+SSH option/shell target payloads were rejected. The setup script and generated
+remote shell passed syntax checks. Focused inspection also confirmed managed-tree
+replacement and a correctly newline-terminated revision marker.
+
+The integration lead separately checked the real fixed NAR hash and isolated
+Nix evaluation: the application was enabled, assertions were empty, the package
+matched the shared pin, Godot remained 4.6.1 and the application module did not
+enable SSH. These helpers were not used for a new VPS deployment or production
+activation. Failed builds leave the running store-based game unchanged, but
+uploaded source is already replaced; ordinary NixOS rollback does not restore
+that source. No game tests or experimental QA were rerun for this helper slice.

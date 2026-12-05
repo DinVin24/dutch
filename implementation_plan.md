@@ -283,3 +283,20 @@ Latest Lead steering is reflected verbatim in the provider-neutral bootstrap gui
 Root and independent Validator review checked the links, source/configuration paths, revision references, privacy, and update/rollback instructions. The actual immutable archive's SHA-256, revision, and version were verified. A local Git-bundle clone plus update fetch and detached exact-commit checkout passed in temporary storage. All 18 shell blocks passed Bash syntax checks. The two/four-process launcher bookkeeping accepted all-zero mock exits and rejected a mock process that printed PASS before exiting `139`; this checked the collector, not game behavior.
 
 Review corrected fail-closed checksum/activation sequences, the classic-configuration guard for `-I`, configured SSH ports, concurrent client exit/PASS collection, and restoring source/package inputs during updates and rollback. The `nix.nixPath` file-path option was checked against the pinned NixOS 26.11 module. No local Nix CLI was available, so this slice does not claim full Nix execution, a fresh VPS installation, or another live multiplayer test. Public privacy/current-manifest checks and `git diff --check` passed. The Validator records this scoped evidence in `walkthrough.md`; commit/handoff is limited to the six guide/documentation files, leaving the branch unmerged and unrelated workspace changes untouched.
+
+---
+
+## Follow-up slice: simple reproducible deployment
+
+Baseline: `964582d`. The Lead requested university-project simplicity. This replaces the earlier transaction-manager proposal with two small scripts and ordinary NixOS tools.
+
+- [x] `deploy/deploy.py`: Python 3 + Git + OpenSSH upload a minimal archive from the selected committed revision to the SSH target; dirty/untracked files are excluded. There are no custom status or rollback commands.
+- [x] `deploy/setup.sh`: check root access, installed classic x86_64 NixOS 26.11, and the required import; resolve the fixed Nix pin, run the normal NixOS build/switch, and print readiness from the current service invocation.
+- [x] `nix/deployment.nix`: enable the pinned application only. The operator adds one import to the existing private host configuration once; scripts do not wrap/edit that configuration, manage release history, or change SSH/host-wide policy.
+- [x] Keep one verified Nixpkgs pin shared by `nix/default.nix`, `nix/check.nix`, and setup. Replace the manual playbook with a short one-time-import/one-command guide; use `systemctl`, `journalctl`, and normal NixOS-generation rollback directly.
+
+- [x] Verify a real temporary Git archive selects committed sources and excludes dirty/untracked files; check target/argument safety and Python/Bash syntax.
+- [x] Verify the fixed NAR hash and real pinned default/check evaluation in an isolated temporary stage, without production activation. Distinguish those checks from a fresh VPS or live game deployment.
+- [x] Obtain focused Validator review and record the scoped results and remaining limits in `task.md`/`walkthrough.md`.
+
+Persistent OS, hardware, provider boot controls, and authorized SSH remain operator prerequisites. Reproducibility fixes source/package/configuration inputs, not card randomness, reachability, or hardware. Do not partition, reboot automatically, change gameplay, enable QEMU, or run experimental game QA. Preserve unrelated texture/Jira files; commit only scoped changes with the requested attribution, without pushing or merging.

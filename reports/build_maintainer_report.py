@@ -314,6 +314,7 @@ page("05 / Choice: preserve the client contract",
         ["Unchanged autoload paths and nine RPC declarations", "Keeps the methods that old peers can call, their annotations and their version-1 snapshot shape."],
         ["Monotonic dedicated snapshot sequence", "Old clients retain their last applied sequence across rematches. Continuing the sequence prevents them from ignoring a new round's updates."],
     ], [.45, .55], small=True),
+    p("nix/nixpkgs.nix also fixes the package collection shared by standalone builds, checks and the setup helper. The ready deployment.nix module selects that pinned game package.", "small"),
     h("Package only what the authority needs"),
     p("package.nix uses <b>lib.fileset.toSource</b> to include the shared rules, required audio preloads, dedicated scene, native WebRTC extension and its licenses. It leaves out the 3D art and client UI. The service runs with <b>--headless --audio-driver Dummy</b>."),
     p("The recipe patches the native extension before import, supplies <b>FONTCONFIG_FILE</b> and the fontconfig library, then runs the editor import twice. The final pass must contain no SCRIPT ERROR or ERROR. The resulting read-only package already contains its imported resources and class cache."),
@@ -428,28 +429,20 @@ page("11 / What the checks established",
     p("One Mac test client exited 139 while quitting after its final gameplay PASS; the cause was not established. The driver now closes outside the RPC callback and waits one second before quitting. Repeated two- and four-client runs all exited successfully. This does not prove published client shutdown was repaired. WebRTC and ObjectDB/resource cleanup messages remain known observations.", "small"),
 )
 
-page("12 / Normal maintenance",
-    h("Check whether the service is ready"),
-    code('systemctl status dutch-server\njournalctl -u dutch-server -f'),
-    p("Look for a current DUTCH_ROOM_CODE and normal registration/start messages. Share the current code through the operator's usual channel. People use Join in their game. A room code from a past log is not a permanent address."),
-    h("Build and review an update before switching"),
-    code("""nix-build ./nix -A server
-nix-instantiate --eval --strict --json \\
-  --expr 'import ./nix/check.nix {}'
-sudo nixos-rebuild build
-sudo nixos-rebuild switch"""),
-    p("The package build checks the application. check.nix checks the application module in isolation; its dummy host settings are not an installation recipe. The host build uses the installed machine's complete configuration. switch activates that configuration and may interrupt a match."),
-    p("The deployed application source is a minimal persistent copy, not a full Git checkout. Do not assume git pull or baseline staging works there. Supply a new reviewed source copy, or replace it with a complete reviewed checkout, before rebuilding. Baseline staging with --revision requires a developer checkout with Git history."),
-    p("Keep the real hardware, storage, network and access settings in the private host configuration. Preserve a reviewed dependency revision and a known-good NixOS generation. The original 890f83b revision is the compatibility baseline, not a commit containing these new changes.", "small"),
-    h("Update OS sources or roll back deliberately"),
-    code('sudo nix-channel --update nixos'),
-    p("Fetches sources from the configured NixOS 26.11 channel. Then build and switch as above in a maintenance window. Keep system.stateVersion unchanged.", "small"),
-    code('sudo nixos-rebuild switch --rollback'),
-    p("Activates the previous retained generation. A deleted generation is unavailable. Both a normal switch and a rollback can end the match.", "small"),
-    h("Stop, start or restart intentionally"),
-    code('sudo systemctl stop dutch-server\nsudo systemctl start dutch-server\nsudo systemctl restart dutch-server'),
-    p("Use a maintenance window when people are playing. A restart loses the match. For a persistent disable, change the existing enable definition to false; do not add conflicting true/false definitions in different modules. Do not edit generated units or files in the Nix store."),
-    p("Administrative connection details belong in the operator's private records. GAME_SERVER is a placeholder for an authorized target, not a real host name published by this guide.", "small"),
+page("12 / Deploy and maintain simply",
+    h("One import, then one command"),
+    p("Start with an installed x86_64 NixOS 26.11 VPS and working SSH/sudo access. Add /srv/dutch/nix/deployment.nix to the existing host imports once, keeping the real hardware, boot, network and account configuration."),
+    code('python3 deploy/deploy.py SSH_TARGET'),
+    p("Run this from a committed local checkout. Use the Python 3 executable and SSH target appropriate to your workstation. The upload helper replaces its directory trees under /srv/dutch with the selected committed sources; keep private files elsewhere. setup.sh resolves the shared Nixpkgs pin, calls nixos-rebuild switch and prints the room code. Nix builds before activation."),
+    p("Run the same command for an update. Select an older or specific committed revision when required:", "small"),
+    code('python3 deploy/deploy.py SSH_TARGET --revision COMMIT'),
+    p("The ready-to-import module selects the pinned game package. nix/nixpkgs.nix fixes the package collection, and godot.nix fixes Godot 4.6.1. The source copy contains neither private host configuration nor Git history. Read nix/DEPLOYMENT.md for the short setup instructions.", "small"),
+    h("Use normal NixOS tools on the VPS"),
+    code('systemctl status dutch-server\nsudo journalctl -u dutch-server -f\nsudo nixos-rebuild switch --rollback'),
+    p("Players use Join with the current room code. Restart or rollback ends the in-memory match and produces a new room. Rollback activates a retained NixOS generation; it does not restore uploaded source. Redeploy the previous commit before a later rebuild if you want to retain that version."),
+    h("Scope of the new helpers"),
+    p("Local upload checks cover committed-source selection and SSH target handling. The shared Nix pin and package/module evaluation were checked separately. The new helpers have not been activated on the existing VPS or exercised on a fresh VPS. Earlier installed-host and client results remain the runtime evidence.", "small"),
+    p("SSH_TARGET and COMMIT are placeholders. Keep actual connection details and host configuration in private operator records.", "small"),
 )
 
 PUBLIC_FILES = [
@@ -458,13 +451,15 @@ PUBLIC_FILES = [
     "server/tests/smoke_client.gd", "server/tests/smoke_client.tscn",
     "nix/godot.nix", "nix/package.nix", "nix/module.nix", "nix/default.nix",
     "nix/check.nix", "nix/example-vps.nix", "nix/host-policy.nix", "nix/stage-source.py",
+    "nix/nixpkgs.nix", "nix/deployment.nix", "deploy/deploy.py",
+    "deploy/setup.sh", "deploy/test_deploy.py",
 ]
 hashes = {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in PUBLIC_FILES}
 identity = hashlib.sha256("".join(f"{name}\t{hashes[name]}\n" for name in sorted(hashes)).encode()).hexdigest()
 manifest = {
     "report_date": "2026-12-05", "repository": "DinVin24/dutch",
     "baseline": BASELINE,
-    "source_scope": "Only the explicit public application and host-policy file list; no private host configuration or operations records",
+    "source_scope": "Only the explicit public game, Nix and deployment source files; no private host configuration or operations records",
     "combined_identity_rule": "sha256 of sorted path + TAB + full SHA256 + LF records",
     "combined_sha256": identity, "files": hashes,
     "engine": "4.6.1", "server_platform": "x86_64-linux",
@@ -489,7 +484,7 @@ page("13 / Limits and a short return checklist",
     p("Read README rules, AGENTS.md, the active implementation plan, nix/README.md and the validation record. Review source changes, run checks justified by those changes, then use the repository's normal commit and integration workflow. Do not close issues or infer permission for unrelated host work from this guide."),
     p("Release checks still include the actual board UI, a three-human protocol run, exactly two visual peeks, full Queen/Jack and matching/mismatching Jump-In scenarios, Dutch scoring, disconnect-grace boundaries, rematch voting and newly rebuilt player-hosted games. The experimental QA script still requires its separate explicit opt-in.", "small"),
     h("Public source identity"),
-    p("The PDF attachment source-manifest.json contains SHA-256 values for the public implementation and host-policy files only. Baseline 890f83b is a compatibility reference. The manifest identifies this implementation independently of Git commit status and carries no private host configuration, address, account, room history or installation record.", "small"),
+    p("The PDF attachment source-manifest.json contains SHA-256 values for public game, Nix and deployment source files only. Baseline 890f83b is a compatibility reference. The manifest identifies this implementation independently of Git commit status and carries no private host configuration, address, account, room history or installation record.", "small"),
     code(identity),
     p('<link href="https://docs.godotengine.org/en/4.6/tutorials/networking/webrtc.html" color="#007F7B">Godot 4.6 WebRTC documentation</link> | '
       '<link href="https://docs.godotengine.org/en/4.6/tutorials/export/exporting_for_dedicated_servers.html" color="#007F7B">Godot dedicated-server documentation</link> | '

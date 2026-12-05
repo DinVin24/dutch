@@ -187,7 +187,7 @@ Pentru a testa conexiunea WebRTC direct pe aceeași mașină:
 
 Configurația [nix/example-vps.nix](nix/example-vps.nix) pornește un server Godot 4.6.1 headless care controlează regulile și starea meciului, fără să ocupe un loc de jucător. Build-urile existente se conectează prin **Join** cu codul publicat în jurnalul serverului, folosind serviciul de signaling existent. Serverul Node de signaling, singur, nu poate controla jocul.
 
-Pentru un VPS nou, urmează [ghidul de deployment](nix/DEPLOYMENT.md): transferul commitului local prin Git bundle, arhiva Nixpkgs verificată și fixată explicit, configurarea privată a gazdei și verificarea după reboot. Ghidul separă instalarea sistemului de operare de activarea aplicației.
+Pentru un VPS NixOS nou, adaugă o singură dată importul modulului și rulează `python3 deploy/deploy.py YOUR_SSH_TARGET`. Scripturile transferă commitul ales și lasă Nix să construiască și să activeze serverul folosind dependențele fixate. Vezi [pașii scurți de deployment](nix/DEPLOYMENT.md).
 
 Instrucțiunile de build, configurarea systemd/firewall și limitele protocolului sunt în [nix/README.md](nix/README.md). Protocolul actual transmite identitatea cărților către clienți; autoritatea serverului nu oferă încă protecția informațiilor ascunse.
 

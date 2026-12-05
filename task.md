@@ -86,3 +86,20 @@ separately opt-in experimental QA pipeline.
 - [x] Leave tool installation, executable paths, shell syntax, transfers and client process management to each maintainer.
 - [x] Keep concrete Bash commands scoped to the NixOS VPS and preserve pins, verification gates and provider-neutral boot guidance.
 - [x] Review the revised guide's links, 13 remaining VPS shell blocks and platform-support claims before the documentation commit; independent review and privacy checks passed.
+
+## Follow-up: small deployment scripts
+
+The Lead requested university-project simplicity. The manual playbook is replaced
+by one import into the existing private NixOS configuration and one upload command.
+
+- [x] Add a small committed-source uploader and a VPS script calling normal `nixos-rebuild switch`.
+- [x] Share the verified Nixpkgs pin across package builds, checks and setup; keep hardware and SSH configuration private.
+- [x] Check committed-source selection, dirty/untracked exclusion, target handling and Bash syntax.
+- [x] Verify the source hash and evaluate the pinned package/application module in isolation, without activation.
+- [x] Refresh the PDF and Markdown handoffs; inspect all 14 PDF pages and check public source hashes/privacy.
+- [x] Complete focused Validator review and prepare the scoped commit with AI attribution, without merging.
+
+Use ordinary `systemctl`, `journalctl` and NixOS generation rollback. There is no
+custom release manager or private-configuration rewriting. The helpers have not
+been activated on the live VPS or exercised on a fresh VPS; previous installed-host
+and multiplayer checks remain the runtime evidence. Experimental QA was not run.

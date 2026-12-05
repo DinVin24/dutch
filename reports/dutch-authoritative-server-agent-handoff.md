@@ -104,7 +104,9 @@ only when it is enabled. `lib.getExe cfg.package` selects the built launcher.
 | `nix/package.nix` | Minimal source selection, extension patching, fontconfig, checked imports and launcher. |
 | `nix/module.nix`, `nix/example-vps.nix` | Service options and a small application-only enabled example. |
 | `nix/host-policy.nix` | Public access, logging, memory, build and cleanup limits for the dedicated VM. Hardware, disk and key details remain private. |
-| `nix/default.nix`, `nix/check.nix`, `nix/stage-source.py` | Build attributes, isolated configuration checking and client/server test staging. |
+| `nix/default.nix`, `nix/check.nix`, `nix/stage-source.py` | Pinned build defaults, isolated configuration checking and client/server test staging. |
+| `nix/nixpkgs.nix`, `nix/deployment.nix` | Shared source pin and ready-to-import pinned game service. |
+| `deploy/deploy.py`, `deploy/setup.sh`, `deploy/test_deploy.py` | Small source uploader, ordinary NixOS setup and focused upload checks. |
 
 Preserve `/root/GameManager`, `/root/NetworkManager`, the nine baseline RPC
 annotations/signatures and the version-1 snapshot shape unless shipping a
@@ -387,73 +389,55 @@ All requested people must register before the authority's countdown ends.
 The flag tells the test driver what to expect; it does not change the service's
 minimum-player setting. Do not repeat passing tests just to recreate history.
 
-## 6. Routine operations and updates
+## 6. Small deployment helpers
+
+Use an installed x86_64 NixOS 26.11 VPS with working SSH/sudo access. Add
+`/srv/dutch/nix/deployment.nix` to the existing host imports once. Keep its actual
+hardware, boot, network and administrator configuration. From a committed local
+checkout, use the Python 3 executable appropriate to your workstation:
+
+```text
+python3 deploy/deploy.py SSH_TARGET
+python3 deploy/deploy.py SSH_TARGET --revision COMMIT
+```
+
+The first command deploys HEAD; the second selects another committed revision.
+The Python helper uses Git archive to transfer only required committed source,
+then calls the small VPS `setup.sh`. Nix resolves the shared pin, builds before
+switching, starts the service and the helper prints its current room code.
+Uploaded directory trees under `/srv/dutch` are replaced so deleted source files
+cannot linger. Keep private files elsewhere.
+Use the same command for updates. No private configuration rewriting or custom
+release/rollback manager is used. The short setup guide is `nix/DEPLOYMENT.md` in
+the repository.
+
+`nix/nixpkgs.nix` fixes Nixpkgs with a verified unpacked-tree hash. Standalone
+`default.nix` and `check.nix` use it by default. `nix/deployment.nix` enables the
+pinned game package; setup passes the pin to the full NixOS rebuild too.
+`godot.nix` independently fixes the official engine archive. SSH policy stays
+under the existing host configuration.
+
+On the VPS use normal tools:
 
 ```sh
 systemctl status dutch-server
-journalctl -u dutch-server -f
-```
-
-Look for the current `DUTCH_ROOM_CODE` and registration/start messages. Share the
-current code through the operator's normal channel. Historical room codes do
-not provide a stable connection address.
-
-For an update from the reviewed application source:
-
-```sh
-nix-build ./nix -A server
-nix-instantiate --eval --strict --json \
-  --expr 'import ./nix/check.nix {}'
-sudo nixos-rebuild build
-sudo nixos-rebuild switch
-```
-
-The first command builds the application. The second evaluates the application
-and public host policy in isolation. `check.nix` supplies dummy
-`boot.isContainer=true`, a temporary root and `system.stateVersion="26.11"` only
-to calculate/check this configuration. It is not a bootable host definition and
-must not replace real hardware, storage or access configuration. Its assertion
-result does not prove a system was activated or booted. The host build and
-switch use the installed system's complete configuration; activation can end a
-match.
-
-The deployed source is a minimal persistent application copy, not a complete
-Git checkout. Do not assume `git pull` works there. Supply a new reviewed source
-copy or replace it with a complete reviewed checkout, then build and switch.
-`nix/stage-source.py --revision ...` must run from a full developer checkout
-with Git history, not that minimal service source copy.
-
-Keep hardware, storage, network and administrative access in the host's normal
-private configuration. Keep a reviewed dependency revision and a known-good
-NixOS generation. A different package input creates a new store output even
-when its display version stays the same.
-
-For an OS update, fetch the configured NixOS 26.11 channel sources, then build
-and switch as above in a maintenance window. Updating the channel alone does not
-activate the system. Keep `system.stateVersion` unchanged.
-
-```sh
-sudo nix-channel --update nixos
-```
-
-To activate the previous retained NixOS generation:
-
-```sh
+sudo journalctl -u dutch-server -f
 sudo nixos-rebuild switch --rollback
 ```
 
-Both a normal switch and a rollback can end a match. A deleted generation is
-not available for rollback; review the retained history before relying on it.
+Every restart/rollback ends the in-memory match and changes its room. Rollback
+selects a retained system generation, not old source files. Redeploy the prior
+commit before a later rebuild if that is the version you want to retain.
+A failed build leaves the running store-based application unchanged, although
+the uploaded sources have already changed. Deleted generations cannot be used
+for rollback.
 
-```sh
-sudo systemctl stop dutch-server
-sudo systemctl start dutch-server
-sudo systemctl restart dutch-server
-```
-
-Use a maintenance window when people are playing. For a permanent disable,
-change the existing enable definition to false; do not add equal-priority
-conflicting definitions. Do not patch generated unit files or the Nix store.
+Upload tests cover real committed-source selection, dirty/untracked exclusion
+and SSH target validation. Pinned Nix evaluation was checked independently.
+The new scripts have not been activated on the existing VPS or run through a
+fresh-VPS installation; earlier runtime checks remain the game-hosting evidence.
+The helpers leave OS installation, provider controls and full gameplay QA outside
+this small deployment task. Actual access details stay in private records.
 
 ## 7. Limits that need a coordinated client update
 
