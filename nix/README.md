@@ -85,3 +85,22 @@ activation is a separate operator action. A successful evaluation or local
 WebSocket test does not prove DNS, public TLS, certificate renewal, browser
 exports or visual gameplay. Historical WebRTC deployment checks do not verify
 this replacement protocol.
+
+## Optional isolated runtime check
+
+`sudo bash nix/tests/isolated-proxy.sh /absolute/path/to/checkout` builds the
+package, pinned Nginx/tools and the actual generated NixOS proxy configuration.
+It rewrites only test listeners/runtime paths to high loopback ports, uses a
+one-day localhost test certificate, runs `nginx -t`, and verifies a trusted TLS
+WebSocket upgrade. It never switches a NixOS generation or restarts services.
+The script leaves a bounded four-minute window for clients and then cleans up
+its test processes; logs and the certificate are in its printed temporary folder.
+
+For real-client testing from another machine, forward local 29443 to the host's
+loopback 29443 with SSH. Copy only the printed public `cert.pem` to a temporary
+client project and set `network/tls/certificate_bundle_override` there. Run two
+`server/tests/smoke_client.tscn` clients against `wss://localhost:29443`, with
+different `--name` values and `--players=2`. This temporary CA trust preserves
+hostname validation; do not copy it into production clients. Client PASS results
+prove gameplay through the proxy, while the script's HTTP 101 alone proves only
+TLS and the upgrade. Neither proves public ACME issuance or renewal.

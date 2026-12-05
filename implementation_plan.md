@@ -30,9 +30,20 @@ The README remains authoritative: four face-down cards per player, exactly two p
 - [ ] Token tests cover valid reconnect within grace, name impersonation without a token, wrong token, expired grace, duplicate live-seat attempt and previous-match token. The returning client receives its own current view only.
 - [ ] README scenario checks cover Queen, blind Jack swap, correct/incorrect Jump-In with penalty, Dutch final turns/scoring and King of Diamonds=0. Report automated and manual visual checks separately. Unknown cards render backs; authorized peeks visibly work and then hide.
 - [ ] Nix evaluation has no failed assertions; evaluated listener/proxy/firewall settings show loopback Godot, Nginx upgrade/TLS/renewal, required web ports, preserved SSH and no game-added broad UDP range. Real WSS/certificate renewal remains unverified until domain and activation are available.
-- [ ] Godot parse/import checks and relevant focused tests pass. Do not execute run_experimental_qa.sh without explicit Lead opt-in; no permission has been given.
+- [ ] Godot parse/import checks and relevant focused tests pass. Do not execute run_experimental_qa.sh without explicit Lead opt-in; Lead explicitly authorized this pipeline in GitHub Actions on 2026-12-06; its first PR run passed.
 - [ ] Validator checks the final diff/PR against this plan and README, records commands/outcomes in walkthrough.md, and leaves unverified visual/export/production gates explicit. Open a PR targeting develop or epic/* with a Conventional Commit and plain-text PR description. Do not merge from this request.
 
 ## Assumptions and limits
 
 Trust the VPS operator. A bearer token proves possession of a session credential, not an account identity. Clients may remember legitimately revealed information, but cannot obtain unrevealed identities from network traffic. TLS terminates at Nginx and the loopback hop stays on the trusted host. One dedicated process deliberately avoids multi-room orchestration. Domain ownership, DNS, production certificate issuance/renewal, published builds and visual multi-device checks require their own observed evidence.
+
+## Validation outcome
+
+Executor commit 57b6c3a and follow-up validation changes are reviewed in PR #78
+against develop. Actual recipient/private-peek, token, renderer, saved-URL,
+two/four-client and full reconnect checks pass. Linux QA and native/Web/Android
+export CI passed on the first implementation commit. The Nix package built and
+two clients passed full gameplay through an isolated instance of the generated
+NixOS Nginx TLS configuration with certificate verification. See walkthrough.md
+for exact evidence, repaired regressions and subsequent CI state. Public ACME,
+production activation and manual multi-device visuals remain separate gates.

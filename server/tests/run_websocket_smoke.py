@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 
+from run_websocket_reconnect import run as run_reconnect
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--godot", required=True)
 parser.add_argument("--project", required=True, type=Path, help="Minimal project from nix/stage-source.py")
@@ -62,3 +64,6 @@ for count in (2, 4):
                 process.wait()
         for stream in streams:
             stream.close()
+
+# Exercise recovery through the real match/registration path after turn-flow tests.
+run_reconnect(args.godot, args.project)

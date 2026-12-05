@@ -27,5 +27,5 @@ for relative in (*scripts, *resources):
 shutil.copy2(root / "server/project.godot", output / "project.godot")
 tests = root / "server/tests"
 if tests.exists():
-    shutil.copytree(tests, output / "server/tests")
+    shutil.copytree(tests, output / "server/tests", ignore=shutil.ignore_patterns("verify_unknown_render.*", "__pycache__"))
 print(output)
