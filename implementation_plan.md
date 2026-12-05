@@ -259,3 +259,27 @@ Implement a robust multiplayer system for the Dutch card game using Godot 4's `E
 - Start Host, check if lobby settings are synchronized to the connected client.
 - Start match, verify both screens load `game_board_3d.tscn`.
 - Ensure Player 1 (Host) can draw, and Player 2 (Client) sees the card draw animation and state change.
+
+---
+
+## Follow-up slice: reproducible setup instructions for a new VPS
+
+This is a documentation-only follow-up to the completed server work. Current baseline is `ff451fa`; preserve its removal of QEMU guest enablement. Leave the unrelated texture-import change and untracked Jira reconstruction files untouched. The Lead's Jira waiver continues for these server documents even though Jira is now connected. Open GitHub issues were rechecked with none returned, and recent PRs showed no overlapping work.
+
+The Executor added `nix/DEPLOYMENT.md` and linked it from the main `README.md` and `nix/README.md`. The game, service module, pinned Godot engine, runtime/report files, and existing QEMU-agent removal were not changed. No live VPS operations or opt-in experimental QA were performed for this slice.
+
+### Guide contents and acceptance
+
+- [x] Separate the operator/provider's persistent OS and hardware bootstrap from the reusable application setup. Require a supported persistent x86_64 NixOS host, recovery access, and a working key-only administrative login before applying host policy. Do not supply generic formatting commands, actual device/filesystem identifiers, credentials, or target access details.
+- [x] Preserve the exact reviewed application Git commit through a locally created Git bundle transferred to a fresh VPS. Show how to verify the transferred bundle, clone/check out that exact commit, and confirm its identity. Do not assume the unmerged feature branch or its changes are publicly available. A bundle carries committed content; exclude unrelated working-tree changes and do not imply that a branch name alone preserves them.
+- [x] Pin Nixpkgs to revision `dd3cfcafd3168dacca0c76edcb40f60247041ade` through the immutable official NixOS 26.11 archive. Show its use for standalone build/evaluation and a persistent `nix.nixPath` in the private installed-host configuration, so privileged rebuilds resolve the same reviewed package collection. Keep hardware, boot, network identity, and authorized-key configuration private; retain existing host settings rather than copying the isolated evaluation fixture.
+- [x] Explain package build and module evaluation separately from host activation. Cover `nixos-rebuild build`, optional `test`, and the distinct `boot`/`switch` choices before a controlled reboot; explain which steps affect running matches. Include verification instructions for permanent SSH, disk boot, enabled non-root service, current room readiness, active firewall policy, and automatic failure/empty-room restart after activation/reboot.
+- [x] Document deliberate two- and four-client smoke checks against the newly installed authority, using unchanged baseline core scripts and the test driver. Preserve the existing Join/code flow, protocol limits, and distinction between smoke assertions and visual/full-rule validation. These are instructions for a future deployment, not tests executed by this documentation slice.
+- [x] Provide reviewed-source update and NixOS-generation rollback procedures, with maintenance-window and known-good-generation guidance. Explain that restart/update/rollback loses an in-memory match and changes its room code; rollback is not saved-game recovery.
+- [x] State the reproducibility boundary plainly: the same committed application, pinned package collection, engine, and reviewed configuration reproduce the build/service inputs. They do not reproduce a random card seed, guarantee external signaling/ICE reachability, or clone another host's hardware and access configuration.
+
+Latest Lead steering is reflected verbatim in the provider-neutral bootstrap guidance: "Change the boot order in whichever way your provider lets you, so the installed disk boots before installation or rescue media." The guide does not prescribe a provider-specific control panel or disk layout.
+
+Root and independent Validator review checked the links, source/configuration paths, revision references, privacy, and update/rollback instructions. The actual immutable archive's SHA-256, revision, and version were verified. A local Git-bundle clone plus update fetch and detached exact-commit checkout passed in temporary storage. All 18 shell blocks passed Bash syntax checks. The two/four-process launcher bookkeeping accepted all-zero mock exits and rejected a mock process that printed PASS before exiting `139`; this checked the collector, not game behavior.
+
+Review corrected fail-closed checksum/activation sequences, the classic-configuration guard for `-I`, configured SSH ports, concurrent client exit/PASS collection, and restoring source/package inputs during updates and rollback. The `nix.nixPath` file-path option was checked against the pinned NixOS 26.11 module. No local Nix CLI was available, so this slice does not claim full Nix execution, a fresh VPS installation, or another live multiplayer test. Public privacy/current-manifest checks and `git diff --check` passed. The Validator records this scoped evidence in `walkthrough.md`; commit/handoff is limited to the six guide/documentation files, leaving the branch unmerged and unrelated workspace changes untouched.

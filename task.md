@@ -52,3 +52,30 @@ Do not execute `run_experimental_qa.sh` without the separate explicit Lead permi
 The Lead requested a Conventional Commit on `codex/nixos-authority` and
 explicitly excluded merging. The server implementation, Nix configuration,
 validation record and public report artifacts form this commit's scope.
+
+## Follow-up: reproducible new-VPS instructions
+
+Executor follows the documentation-only plan appended to `implementation_plan.md`,
+based on `ff451fa`. The existing Jira waiver continues for this slice.
+
+- [x] Read the current application, host-policy and packaging files; preserve the QEMU guest-agent removal.
+- [x] Add `nix/DEPLOYMENT.md` with a committed Git-bundle transfer, verified Nixpkgs archive pin and private-host integration path.
+- [x] Label commands by machine and explain evaluation, build, boot/test/switch, readiness, client checks, recovery and rollback.
+- [x] Link the guide from the main and Nix README files.
+- [x] Check guide links, pinned metadata and shell/Nix snippets; independent read-only documentation review passed.
+- [x] Record the scoped verification and hand off for the Lead-authorized documentation commit without merging.
+
+Scoped verification passed: 18 terminal blocks and two quoted inner shell bodies
+parse in Bash; 75 local Markdown links/anchors resolve; explicit Nixpkgs pins,
+classic-host guards, fail-closed checksum/boot steps, root-owned bundle updates,
+client exit/PASS collection and provider-neutral privacy were reviewed. Root
+verified the official archive checksum/metadata and Git-bundle clone/update
+identity. The Validator recorded the evidence and its limits in `walkthrough.md`.
+No complete fresh-VPS deployment or new Nix/gameplay run was performed for this
+documentation follow-up.
+
+This follow-up does not provision another VPS or change the running server,
+game code, modules or report artifacts. The earlier real-host tests
+remain the runtime evidence. Leave unrelated texture-import changes and Jira
+reconstruction files outside this documentation slice. Do not execute the
+separately opt-in experimental QA pipeline.

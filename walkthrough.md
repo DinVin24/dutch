@@ -153,3 +153,29 @@ Before a player-facing release:
 - Test actual published desktop, Web and Android exports.
 
 The separately gated `run_experimental_qa.sh` pipeline was not run.
+
+## Documentation-only follow-up: new VPS guide
+
+The Validator independently reviewed `nix/DEPLOYMENT.md` and its main/Nix README
+entry points. All 18 Bash terminal blocks and both quoted inner `--run` bodies
+passed syntax checking without execution. Review covered the raw-archive versus
+unpacked-tree hash distinction, exact pinned metadata, fail-closed checksum gates,
+explicit Nixpkgs propagation through sudo, classic/non-flake scope, root-owned
+Git bundle clone/update, preserved private hardware and access configuration,
+build/test/boot/switch semantics, runtime versus source/configuration rollback,
+and concurrent client exit-status/PASS collection. New guide links resolve and
+the privacy scan found no actual target, keys, disk identifiers or test room codes.
+
+The integration lead separately downloaded and verified the immutable official
+archive's checksum and metadata, tested local Git bundle clone/fetch/detach
+against the recorded exact commit, and exercised the concurrent launcher with
+stub processes. Two/four successful stubs were accepted; a stub printing PASS
+and then exiting 139 was rejected. These are archive/Git/launcher checks, not
+additional gameplay tests.
+
+No Nix CLI was available on the reviewing Mac, so this review does not claim
+execution of the complete target Nix procedure or deployment to another fresh
+VPS. This follow-up changed documentation only, performed no live VPS operations
+or new game/experimental-QA runs, and left unrelated texture imports and Jira
+reconstruction files untouched. The earlier real installed-host results above
+remain the runtime evidence.
