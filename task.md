@@ -103,3 +103,10 @@ Use ordinary `systemctl`, `journalctl` and NixOS generation rollback. There is n
 custom release manager or private-configuration rewriting. The helpers have not
 been activated on the live VPS or exercised on a fresh VPS; previous installed-host
 and multiplayer checks remain the runtime evidence. Experimental QA was not run.
+
+## Follow-up: model texture cleanup
+
+- [x] Correct the chicken model's missing image URI without changing mesh data.
+- [x] Keep Godot's stable 3D import settings for the generated take-animation texture.
+- [x] Verify fresh/repeated imports, a loaded chicken material texture and no additional asset changes.
+- [x] Complete focused review and prepare the scoped follow-up commit for CI and integration into `develop`.
