@@ -143,8 +143,12 @@ change that machine's SSH or maintenance policy:
 | One Nix build job and one core | Limit competing build work on the small VM. |
 | Weekly Nix GC, `--delete-older-than 14d` | Remove eligible old generations and unreferenced outputs. The current system remains rooted; preserve rollback generations needed for longer. |
 | zram, zstd, 50% of RAM | Provide compressed swap capacity up to half RAM; this does not add physical memory. |
-| QEMU guest agent, periodic trim | Support VM integration and discard unused disk blocks where supported. |
+| Periodic trim | Discard unused disk blocks where supported. |
 | UTC; clean `/tmp` at boot | Give logs one time basis and remove stale temporary files on reboot. |
+
+The QEMU guest-agent setting was removed because it had no demonstrated need
+for Dutch or a verified provider workflow. This repository correction was not
+deployed to the VPS from this side conversation; earlier runtime checks predate it.
 
 Do not import `nix/check.nix` into the host. Its fake container/root settings
 exist only to evaluate the modules without a particular machine. Evaluation

@@ -385,9 +385,10 @@ page("09 / Host policy: bounded logs and upkeep",
         ["nix.gc.automatic = true; dates = \"weekly\"; options = \"--delete-older-than 14d\"", "Cleans eligible older generations and unused outputs weekly. The running generation is protected. Review needed rollback history; this does not guarantee a fourteen-day rollback window."],
         ["nix.settings.auto-optimise-store = true", "Shares identical store files to reduce disk use. It is separate from garbage collection."],
         ["boot.tmp.cleanOnBoot = true", "Cleans temporary files on boot; the managed application state directory is separate."],
-        ["services.qemuGuest.enable = true; services.fstrim.enable = true", "Enables VM integration and periodic unused-block reclamation for supported storage."],
+        ["services.fstrim.enable = true", "Enables periodic unused-block reclamation for supported storage."],
         ["time.timeZone = \"UTC\"", "Uses one consistent time zone for host logs."],
     ], [.49, .51], small=True),
+    p("The QEMU guest-agent enablement was removed because no Dutch feature required it and no provider workflow using it had been verified. This follow-up changes the repository only; it was not deployed from this side conversation. Recorded installed-system checks predate this policy-only correction.", "small"),
     p("The installed system uses NixOS 26.11 and system.stateVersion=26.11. That stateVersion controls compatibility defaults; it does not pin packages and should not be raised automatically on upgrades. No automatic OS switch is scheduled. Review, build and activate OS updates in a maintenance window because activation can interrupt a match.", "small"),
 )
 

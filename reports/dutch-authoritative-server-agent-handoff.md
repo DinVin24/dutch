@@ -218,10 +218,14 @@ is recorded in the front matter; Godot remains pinned separately to 4.6.1.
 | `MemoryMax = "768M"` | Sets the service's hard memory ceiling. Hitting it can kill the game; restart recovery can then create a fresh room. |
 | `TasksMax = 256` | Bounds the service's processes and threads. |
 | `zramSwap.enable = true; memoryPercent = 50; algorithm = "zstd"` | Adds compressed RAM swap sized to half of physical RAM. It is not extra physical memory or persistent saved state. |
-| `services.qemuGuest.enable = true` | Provides VM integration. |
 | `services.fstrim.enable = true` | Enables periodic unused-block reclamation for supported storage. |
 | `time.timeZone = "UTC"` | Gives host logs a consistent time zone. |
 | `environment.systemPackages` includes `gitMinimal`, `curl`, `ripgrep`, `htop` | Supplies small operational tools. It does not turn a source copy into a full Git checkout. |
+
+The QEMU guest-agent enablement was removed: no Dutch feature required it and
+no provider workflow using it had been verified. This follow-up changes the
+repository configuration only; it was not deployed from this side conversation.
+The recorded installed-system checks predate this policy-only correction.
 
 Memory/task caps are under
 `systemd.services.dutch-server.serviceConfig` and apply to the game. Nix build

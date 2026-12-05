@@ -31,7 +31,6 @@ Pages 12-14
 The companion Markdown file gives another agent the same facts in a compact form. Host addresses, accounts,
 credentials and installation records are deliberately kept outside both public documents.
 
-
 --- PAGE 2 ---
 DUTCH / AUTHORITATIVE SERVER
 MAINTAINER GUIDE
@@ -80,7 +79,6 @@ The signaling service and the game authority are different programs. Moving the 
 make that machine the rules authority.
 SDP describes a connection. ICE tries possible network paths. STUN helps discover a peer's public address. TURN relays
 traffic when a direct path fails; this build has no TURN fallback.
-
 
 --- PAGE 3 ---
 DUTCH / AUTHORITATIVE SERVER
@@ -135,7 +133,6 @@ Garbage collection (GC) removes unused Nix outputs. A GC root is a reference tha
 cleanup; it is unrelated to the administrator account called root. Cleanup can remove eligible older generations, so review
 the rollback history you need to keep.
 
-
 --- PAGE 4 ---
 DUTCH / AUTHORITATIVE SERVER
 MAINTAINER GUIDE
@@ -178,7 +175,6 @@ Keep old clients on the same signaling service
 Existing exports contain the Render endpoint. Changing only the server's signalingUrl cannot redirect
 those clients. In this guide, SIGNALING_ENDPOINT means the endpoint agreed by both sides.
 
-
 --- PAGE 5 ---
 DUTCH / AUTHORITATIVE SERVER
 MAINTAINER GUIDE
@@ -220,7 +216,6 @@ face-down cards go to each human; only real humans acknowledge their initial pee
 Normal client startup, the board and lobby UI, card values, deck logic and ability effects are reused. The shared
 networking changes also affect newly rebuilt player-hosted games, so that path remains a release regression check.
 
-
 --- PAGE 6 ---
 DUTCH / AUTHORITATIVE SERVER
 MAINTAINER GUIDE
@@ -260,7 +255,6 @@ resulting read-only package already contains its imported resources and class ca
 Rebuild when code changes
 ExecStart uses lib.getExe cfg.package. The launcher points to the built project, so a source edit alone
 does not update the running service.
-
 
 --- PAGE 7 ---
 DUTCH / AUTHORITATIVE SERVER
@@ -303,7 +297,6 @@ leaves, or a completed game has too few people for a rematch, the process exits 
 fresh room.
 The bootstrap supports at most four humans and has no bot-fill option in this deployment. Defaults remain three beers,
 ordinary card visibility and abilities enabled. No human-turn or initial-peek inactivity deadline was added.
-
 
 --- PAGE 8 ---
 DUTCH / AUTHORITATIVE SERVER
@@ -349,7 +342,6 @@ memory. Restarting, stopping or rolling back ends the current match and produces
 the service starts again.
 The stable logical state location is /var/lib/dutch-server. systemd may manage dynamic-user backing storage internally. Do
 not copy a transient numeric UID into configuration, and do not make the Nix store writable.
-
 
 --- PAGE 9 ---
 DUTCH / AUTHORITATIVE SERVER
@@ -405,7 +397,6 @@ Brief two- and four-client runs peaked at about 47.2 and 47.5 MiB for the servic
 172.4M by systemd, below MemoryHigh=256M. These are functional smoke-test observations, not a load test or a
 capacity guarantee.
 
-
 --- PAGE 10 ---
 DUTCH / AUTHORITATIVE SERVER
 MAINTAINER GUIDE
@@ -445,16 +436,17 @@ separate from garbage collection.
 boot.tmp.cleanOnBoot = true
 Cleans temporary files on boot; the managed application
 state directory is separate.
-services.qemuGuest.enable = true;
 services.fstrim.enable = true
-Enables VM integration and periodic unused-block
-reclamation for supported storage.
+Enables periodic unused-block reclamation for supported
+storage.
 time.timeZone = "UTC"
 Uses one consistent time zone for host logs.
+The QEMU guest-agent enablement was removed because no Dutch feature required it and no provider workflow using it
+had been verified. This follow-up changes the repository only; it was not deployed from this side conversation. Recorded
+installed-system checks predate this policy-only correction.
 The installed system uses NixOS 26.11 and system.stateVersion=26.11. That stateVersion controls compatibility defaults;
 it does not pin packages and should not be raised automatically on upgrades. No automatic OS switch is scheduled.
 Review, build and activate OS updates in a maintenance window because activation can interrupt a match.
-
 
 --- PAGE 11 ---
 DUTCH / AUTHORITATIVE SERVER
@@ -492,7 +484,6 @@ Keeps signaling active and exits when room setup fails. These
 are application timers, separate from systemd's restart delay.
 A manual systemctl stop remains stopped until a later start, boot or activation. The service manager's retry policy does not
 undo that operator action. Room codes change when a fresh process hosts a new room.
-
 
 --- PAGE 12 ---
 DUTCH / AUTHORITATIVE SERVER
@@ -540,7 +531,6 @@ closes outside the RPC callback and waits one second before quitting. Repeated t
 successfully. This does not prove published client shutdown was repaired. WebRTC and ObjectDB/resource cleanup
 messages remain known observations.
 
-
 --- PAGE 13 ---
 DUTCH / AUTHORITATIVE SERVER
 MAINTAINER GUIDE
@@ -586,7 +576,6 @@ modules. Do not edit generated units or files in the Nix store.
 Administrative connection details belong in the operator's private records. GAME_SERVER is a placeholder for an
 authorized target, not a real host name published by this guide.
 
-
 --- PAGE 14 ---
 DUTCH / AUTHORITATIVE SERVER
 MAINTAINER GUIDE
@@ -621,5 +610,5 @@ Public source identity
 The PDF attachment source-manifest.json contains SHA-256 values for the public implementation and host-policy files
 only. Baseline 890f83b is a compatibility reference. The manifest identifies this implementation independently of Git
 commit status and carries no private host configuration, address, account, room history or installation record.
- 0a43eaf35d2e79d82f872f539335e86ea3f8fce00951a95da944fda307f4d22b
+ ecd609d15bd1236fa10e86cae442b5bfc711e674d6fa49c7593c9b30150271db
 Godot 4.6 WebRTC documentation | Godot dedicated-server documentation | Official Godot 4.6.1 release

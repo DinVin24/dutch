@@ -17,7 +17,6 @@
     };
   };
   networking.firewall.enable = true;
-  services.qemuGuest.enable = true;
   services.fstrim.enable = true;
 
   # Keep logs on disk, but prevent them from consuming the game VM's disk.
