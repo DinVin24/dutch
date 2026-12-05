@@ -183,6 +183,18 @@ Pentru a testa conexiunea WebRTC direct pe aceeași mașină:
 
 ---
 
+## 🖥️ Server autoritativ NixOS
+
+Configurația [nix/example-vps.nix](nix/example-vps.nix) pornește un server Godot 4.6.1 headless care controlează regulile și starea meciului, fără să ocupe un loc de jucător. Build-urile existente se conectează prin **Join** cu codul publicat în jurnalul serverului, folosind serviciul de signaling existent. Serverul Node de signaling, singur, nu poate controla jocul.
+
+Pentru un VPS NixOS nou, adaugă o singură dată importul modulului și rulează `python3 deploy/deploy.py YOUR_SSH_TARGET`. Scripturile transferă commitul ales și lasă Nix să construiască și să activeze serverul folosind dependențele fixate. Vezi [pașii scurți de deployment](nix/DEPLOYMENT.md).
+
+Instrucțiunile de build, configurarea systemd/firewall și limitele protocolului sunt în [nix/README.md](nix/README.md). Protocolul actual transmite identitatea cărților către clienți; autoritatea serverului nu oferă încă protecția informațiilor ascunse.
+
+Politica pentru VM este în [nix/host-policy.nix](nix/host-policy.nix). Instalarea permanentă NixOS 26.11, pornirea de pe disc, recuperarea automată și testele cu doi/patru clienți originali sunt verificate în [walkthrough.md](walkthrough.md). Ghidul pentru mentenanță este disponibil ca [PDF](output/pdf/dutch-authoritative-server-maintainer-report.pdf) și [Markdown pentru agenți](output/markdown/dutch-authoritative-server-agent-handoff.md), cu glosar și explicații ale setărilor Nix, fără datele private ale VPS-ului.
+
+---
+
 ## 🤖 Configurare Agenți AI (LM Studio)
 
 Jocul folosește un server local compatibil cu API-ul OpenAI (ex: LM Studio) pentru a rula agenții autonomi la masă.
