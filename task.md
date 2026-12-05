@@ -25,3 +25,22 @@ Lead explicitly authorized Linux experimental QA in GitHub Actions on 2026-12-06
 The focused tests are separate from that pipeline. No production activation is
 part of this change. A real operator-owned domain/DNS/contact and observed public
 certificate issuance/renewal are required before claiming production WSS success.
+
+## Checkpoint and resume
+
+Implementation is committed in 57b6c3a, live reconnect/Nix runtime evidence in
+003ae26, and the completed validation record in 4064b1e. PR #78 targets develop
+and is ready for review, not merged. CI run 47579494861 passed test and build on
+4064b1e, including Linux QA/security/reconnect tests and Windows/Web/Android
+exports. The current HEAD may include this additional documentation checkpoint;
+use git log and the PR checks for its exact hash/status. All source is pushed.
+
+Resume with git status --short --branch and gh pr view 78. No implementation
+approval is pending. Lead review/acceptance is the next integration gate; do not
+merge, close GitHub issues or activate production merely because work resumed.
+Jira KAN-157/KAN-158/KAN-56 remain In Review. For a separately authorized rollout,
+obtain the operator's real domain, DNS and ACME contact, follow nix/DEPLOYMENT.md,
+and verify public certificate issuance/renewal plus interactive native/web/Android
+play. Rebuild/publish clients from the same protocol revision. Temporary runtime
+tests/tunnel were stopped and test listeners were absent; production was not
+activated or restarted by this work. Linux QA opt-in has already been granted.
