@@ -42,6 +42,7 @@ signal player_eliminated(player_idx)
 signal player_gained_money(player_idx, amount, total)
 signal ability_unlocked(player_idx, ability_id)
 signal polarity_shifted(new_state: bool)
+signal private_peek_ready(owner_idx: int, card_idx: int, initial: bool)
 signal multiplayer_sync_applied
 signal mp_connection_status_changed(lag_ms: int, status: String)
 signal mp_disconnect_grace_started(player_idx: int, timeout_sec: float)
@@ -86,6 +87,11 @@ var idx_to_peer: Dictionary = {}
 var pending_mp_player_count: int = 0
 var pending_match_seed: int = -1
 var _mp_initial_peek_done: Dictionary = {}
+# Server-only grants reference the actual card, never a globally trackable card ID.
+var _mp_initial_peeks: Dictionary = {}
+var _mp_queen_peeks: Dictionary = {}
+var mp_initial_peek_slots: Array = []
+var mp_initial_peek_finished: bool = false
 var _mp_sync_seq: int = 0
 var _mp_last_applied_sync_seq: int = -1
 var _mp_game_over_scores_applied: bool = false
@@ -266,6 +272,9 @@ func initialize_game(p_count: int = 4):
 	peer_to_idx.clear()
 	idx_to_peer.clear()
 	_mp_initial_peek_done.clear()
+	_mp_initial_peeks.clear()
+	_mp_queen_peeks.clear()
+	last_ability_event.clear()
 	# Existing exports keep their last snapshot sequence across Play Again.
 	# A dedicated authority therefore uses one monotonic sequence for its room.
 	if not NetworkManager.dedicated_server:
@@ -388,6 +397,10 @@ func change_state(new_state: GameState, force_signal: bool = false):
 			
 	var prev_name: String = GameState.keys()[current_state]
 	current_state = new_state
+	if new_state == GameState.INITIAL_PEEK:
+		_mp_initial_peeks.clear()
+		_mp_initial_peek_done.clear()
+		_mp_queen_peeks.clear()
 	debug_log("state", "%s -> %s%s" % [
 		prev_name,
 		GameState.keys()[new_state],
@@ -613,7 +626,9 @@ func request_action(action: String, args: Dictionary = {}):
 	# Validate RPC argument types before calling typed gameplay helpers. Authority
 	# must also verify ownership: play_ability() is used directly by local bots.
 	var integer_arguments: Array[String] = []
-	if action in ["swap_drawn", "validate_jump_in"]:
+	if action == "request_peek":
+		integer_arguments = ["owner_idx", "card_idx"]
+	elif action in ["swap_drawn", "validate_jump_in"]:
 		integer_arguments = ["card_idx"]
 	elif action == "complete_swap_ability":
 		integer_arguments = ["p1", "c1", "p2", "c2"]
@@ -674,6 +689,8 @@ func request_action(action: String, args: Dictionary = {}):
 			)
 		"buy_ability":
 			buy_ability(player_idx)
+		"request_peek":
+			_request_private_peek(player_idx, args["owner_idx"], args["card_idx"])
 		"initial_peek_done":
 			report_mp_initial_peek_done(player_idx)
 		"drink_beer":
@@ -791,28 +808,15 @@ func get_disconnect_pending_remaining_ms_snapshot() -> Array:
 			snapshot[player_idx] = int(_replicated_pending_disconnect_remaining_msec[key])
 	return snapshot
 
-func _find_pending_disconnect_player_idx_by_name(player_name: String) -> int:
-	var normalized_name := player_name.strip_edges()
-	if normalized_name == "":
-		return -1
-	var match_idx := -1
-	for key in _pending_disconnect_deadlines_msec.keys():
-		var player_idx := int(key)
-		if not _is_valid_player_index(player_idx):
-			continue
-		if str(players_info[player_idx].name).strip_edges() != normalized_name:
-			continue
-		if match_idx != -1:
-			return -1
-		match_idx = player_idx
-	return match_idx
-
 func _on_network_player_connected(peer_id: int, info: Dictionary) -> void:
 	if not is_multiplayer or multiplayer.multiplayer_peer == null or not multiplayer.is_server():
 		return
 	if players_info.is_empty() or current_state == GameState.INITIALIZING:
 		return
-	var reconnect_idx := _find_pending_disconnect_player_idx_by_name(str(info.get("name", "")))
+	var reconnect_idx := int(info.get("reconnect_idx", -1))
+	# NetworkManager sets this only after checking the secret against its registry.
+	if not _pending_disconnect_deadlines_msec.has(reconnect_idx):
+		return
 	if reconnect_idx == -1:
 		return
 	_pending_disconnect_deadlines_msec.erase(reconnect_idx)
@@ -825,8 +829,8 @@ func _on_network_player_connected(peer_id: int, info: Dictionary) -> void:
 		str(info.get("name", "Player"))
 	])
 	mp_disconnect_recovered.emit(reconnect_idx)
-	NetworkManager.start_match.rpc_id(peer_id, num_players, 0)
-	sync_match_state.rpc_id(peer_id, _build_mp_sync_payload())
+	NetworkManager.start_match.rpc_id(peer_id, num_players)
+	sync_match_state.rpc_id(peer_id, _build_mp_sync_payload(peer_id))
 	_mp_broadcast_state_if_server()
 
 func _begin_peer_disconnect_grace(peer_id: int, player_idx: int) -> void:
@@ -895,6 +899,11 @@ func _resolve_peer_disconnect_timeout(player_idx: int, peer_id: int) -> void:
 		_mp_broadcast_state_if_server()
 		return
 
+	if current_state == GameState.INITIAL_PEEK:
+		_maybe_finish_mp_initial_peek()
+		_mp_broadcast_state_if_server()
+		return
+
 	if current_player_index == player_idx:
 		if jump_in_player_idx == player_idx:
 			jump_in_player_idx = -1
@@ -934,6 +943,9 @@ func drink_beer(p_idx: int):
 			change_state(GameState.GAME_OVER)
 			return
 		var was_game_over = _check_elimination_win_condition()
+		if current_state == GameState.INITIAL_PEEK:
+			_maybe_finish_mp_initial_peek()
+			return
 		
 		# If the player died during their own active turn, instantly end it
 		if not was_game_over and current_player_index == p_idx:
@@ -1297,6 +1309,7 @@ func _resolve_discard_effects(card: CardData, player_idx: int = -1):
 	await get_tree().create_timer(0.4, false).timeout
 	if current_state == GameState.GAME_OVER: return
 	if card.rank == "Queen":
+		_mp_queen_peeks.clear()
 		print("Queen discarded! FSM -> TURN_PEEK_ABILITY")
 		change_state(GameState.TURN_PEEK_ABILITY)
 	elif card.rank == "Jack":
@@ -1320,9 +1333,17 @@ func report_mp_initial_peek_done(player_idx: int) -> void:
 		return
 	if not _is_valid_player_index(player_idx) or players_info[player_idx].is_bot:
 		return
+	if (_mp_initial_peeks.get(player_idx, {}) as Dictionary).size() != 2:
+		return
 	_mp_initial_peek_done[player_idx] = true
+	_mp_broadcast_state_if_server()
+	_maybe_finish_mp_initial_peek()
+
+func _maybe_finish_mp_initial_peek() -> void:
+	if current_state != GameState.INITIAL_PEEK:
+		return
 	for i in range(num_players):
-		if players_info[i].is_bot:
+		if players_info[i].is_bot or players_info[i].is_eliminated:
 			continue
 		if not _mp_initial_peek_done.get(i, false):
 			return
@@ -1334,6 +1355,7 @@ func complete_peek_ability():
 	if current_state != GameState.TURN_PEEK_ABILITY:
 		print("FSM Blocked: Cannot complete peek outside of TURN_PEEK_ABILITY state")
 		return
+	_mp_queen_peeks.clear()
 	_prompt_turn_end()
 
 func complete_swap_ability(player1_idx: int, card1_idx: int, player2_idx: int, card2_idx: int):
@@ -1420,18 +1442,62 @@ func _card_to_dict(c: CardData) -> Dictionary:
 		"pm": c.point_modifier
 	}
 
-func _hand_card_to_public_dict(c: CardData) -> Dictionary:
-	var d := _card_to_dict(c)
-	# Multiplayer privacy: hand cards are private knowledge and must never replicate as face-up.
-	d["u"] = false
-	return d
-
 func _dict_to_card(d: Dictionary) -> CardData:
-	var c := CardData.new(str(d.get("r", "Ace")), str(d.get("s", "Clubs")))
-	c.is_face_up = bool(d.get("u", false))
+	# A back is deliberately not an Ace (or any other invented card identity).
+	var c := CardData.new(str(d.get("r", "")), str(d.get("s", "")))
+	c.identity_known = d.has("r") and d.has("s")
+	c.is_face_up = bool(d.get("u", false)) and c.identity_known
 	c.point_modifier = float(d.get("pm", 1.0))
 	c.recalc_point_value()
 	return c
+
+func _request_private_peek(player_idx: int, owner_idx: int, card_idx: int) -> bool:
+	if not _is_valid_player_index(player_idx) or players_info[player_idx].is_eliminated:
+		return false
+	if not _hand_has_index(owner_idx, card_idx):
+		return false
+	var card: CardData = players_info[owner_idx].hand[card_idx]
+	var initial := current_state == GameState.INITIAL_PEEK
+	if initial:
+		if owner_idx != player_idx or _mp_initial_peek_done.get(player_idx, false):
+			return false
+		var grants: Dictionary = _mp_initial_peeks.get(player_idx, {})
+		if not grants.has(card_idx) and grants.size() >= 2:
+			return false
+		grants[card_idx] = card
+		_mp_initial_peeks[player_idx] = grants
+	elif current_state == GameState.TURN_PEEK_ABILITY and active_ability_player == player_idx:
+		var grant: Dictionary = _mp_queen_peeks.get(player_idx, {})
+		if not grant.is_empty() and (grant.owner != owner_idx or grant.index != card_idx or grant.card != card):
+			return false
+		_mp_queen_peeks[player_idx] = {"owner": owner_idx, "index": card_idx, "card": card}
+	else:
+		return false
+	if is_multiplayer and multiplayer.multiplayer_peer != null and multiplayer.is_server():
+		var peer_id := int(idx_to_peer.get(player_idx, -1))
+		if peer_id > 1:
+			# Same reliable RPC stream: apply the recipient view before opening its card.
+			_mp_sync_seq += 1
+			sync_match_state.rpc_id(peer_id, _build_mp_sync_payload(peer_id))
+			acknowledge_private_peek.rpc_id(peer_id, owner_idx, card_idx, initial)
+	return true
+
+@rpc("authority", "call_remote", "reliable")
+func acknowledge_private_peek(owner_idx: int, card_idx: int, initial: bool) -> void:
+	if _hand_has_index(owner_idx, card_idx) and players_info[owner_idx].hand[card_idx].identity_known:
+		private_peek_ready.emit(owner_idx, card_idx, initial)
+
+func _can_recipient_see_hand_card(recipient_idx: int, owner_idx: int, card_idx: int, card: CardData) -> bool:
+	if current_state == GameState.GAME_OVER:
+		return true
+	if recipient_idx < 0:
+		return false
+	if current_state == GameState.INITIAL_PEEK and recipient_idx == owner_idx and not _mp_initial_peek_done.get(recipient_idx, false):
+		return (_mp_initial_peeks.get(recipient_idx, {}) as Dictionary).get(card_idx) == card
+	if current_state == GameState.TURN_PEEK_ABILITY and recipient_idx == active_ability_player:
+		var grant: Dictionary = _mp_queen_peeks.get(recipient_idx, {})
+		return grant.get("owner", -1) == owner_idx and grant.get("index", -1) == card_idx and grant.get("card") == card
+	return false
 
 func _mp_broadcast_state_if_server() -> void:
 	if not is_multiplayer:
@@ -1443,16 +1509,22 @@ func _mp_broadcast_state_if_server() -> void:
 	if players_info.is_empty():
 		return
 	_mp_sync_seq += 1
-	sync_match_state.rpc(_build_mp_sync_payload())
+	for peer_id in peer_to_idx:
+		if NetworkManager.players.has(peer_id):
+			sync_match_state.rpc_id(int(peer_id), _build_mp_sync_payload(int(peer_id)))
 
-func _build_mp_sync_payload() -> Dictionary:
+func _build_mp_sync_payload(recipient_peer_id: int = -1) -> Dictionary:
+	var recipient_idx := int(peer_to_idx.get(recipient_peer_id, -1))
 	var players_arr: Array = []
 	for i in range(num_players):
 		var p: Dictionary = players_info[i]
 		var hand_arr: Array = []
-		for c in p["hand"]:
-			if c is CardData:
-				hand_arr.append(_hand_card_to_public_dict(c))
+		for slot in range(p["hand"].size()):
+			var c: CardData = p["hand"][slot]
+			var view := _card_to_dict(c) if _can_recipient_see_hand_card(recipient_idx, i, slot, c) else {}
+			if not view.is_empty():
+				view["u"] = current_state == GameState.GAME_OVER
+			hand_arr.append(view)
 		players_arr.append({
 			"name": p["name"],
 			"is_bot": p["is_bot"],
@@ -1464,10 +1536,6 @@ func _build_mp_sync_payload() -> Dictionary:
 			"abilities": p["abilities"].duplicate(),
 			"hand": hand_arr
 		})
-	var deck_arr: Array = []
-	for c in deck_manager.deck:
-		if c is CardData:
-			deck_arr.append(_card_to_dict(c))
 	var disc_arr: Array = []
 	for c in deck_manager.discard_pile:
 		if c is CardData:
@@ -1477,9 +1545,9 @@ func _build_mp_sync_payload() -> Dictionary:
 		peer_pairs.append([int(k), int(peer_to_idx[k])])
 	var drawn_d: Variant = null
 	if drawn_card_data != null:
-		drawn_d = _card_to_dict(drawn_card_data)
+		drawn_d = _card_to_dict(drawn_card_data) if recipient_idx == current_player_index else {}
 	var payload := {
-		"v": 1,
+		"v": 2,
 		"seq": _mp_sync_seq,
 		"ts": Time.get_ticks_msec(),
 		"state": int(current_state),
@@ -1498,17 +1566,19 @@ func _build_mp_sync_payload() -> Dictionary:
 		"peers": peer_pairs,
 		"disc_pending": get_disconnect_pending_remaining_ms_snapshot(),
 		"players": players_arr,
-		"deck": deck_arr,
+		"peek_slots": (_mp_initial_peeks.get(recipient_idx, {}) as Dictionary).keys() if current_state == GameState.INITIAL_PEEK else [],
+		"peek_done": bool(_mp_initial_peek_done.get(recipient_idx, false)),
+		"deck_count": deck_manager.deck.size(),
 		"discard": disc_arr,
 		"drawn": drawn_d,
-		"last_ab": last_ability_event.duplicate()
+		"last_ab": {"caster": last_ability_event.get("caster", -1), "id": last_ability_event.get("id", ""), "target": last_ability_event.get("target", -1)}
 	}
 	if current_state == GameState.GAME_OVER:
 		payload["scores"] = _calculate_scores()
 	return payload
 
 func _apply_mp_sync_payload(payload: Dictionary) -> void:
-	if payload.get("v", 0) != 1:
+	if payload.get("v", 0) != 2:
 		return
 	var incoming_seq := int(payload.get("seq", -1))
 	if incoming_seq != -1:
@@ -1518,6 +1588,8 @@ func _apply_mp_sync_payload(payload: Dictionary) -> void:
 		if _mp_last_applied_sync_seq != -1 and incoming_seq > _mp_last_applied_sync_seq + 1:
 			print("GameManager: Sync sequence gap detected prev=%d new=%d" % [_mp_last_applied_sync_seq, incoming_seq])
 		_mp_last_applied_sync_seq = incoming_seq
+	mp_initial_peek_slots = payload.get("peek_slots", [])
+	mp_initial_peek_finished = bool(payload.get("peek_done", false))
 	var prev_cur_before_apply := current_player_index
 	var prev_state_before_apply := current_state
 	num_players = int(payload.get("num", 4))
@@ -1581,9 +1653,8 @@ func _apply_mp_sync_payload(payload: Dictionary) -> void:
 			})
 			_pidx += 1
 	deck_manager.deck.clear()
-	for hd in payload.get("deck", []):
-		if hd is Dictionary:
-			deck_manager.deck.append(_dict_to_card(hd))
+	for _slot in range(clampi(int(payload.get("deck_count", 0)), 0, 52)):
+		deck_manager.deck.append(_dict_to_card({}))
 	deck_manager.discard_pile.clear()
 	for hd in payload.get("discard", []):
 		if hd is Dictionary:
@@ -1677,7 +1748,7 @@ func request_player_emote(emote_id: String) -> void:
 		return
 	emit_player_emote(player_idx, emote_id)
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func broadcast_player_emote(player_idx: int, emote_id: String) -> void:
 	if not is_valid_emote_id(emote_id) or not _is_valid_player_index(player_idx):
 		return

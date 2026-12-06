@@ -1,4 +1,4 @@
-{ lib, stdenvNoCC, stdenv, autoPatchelfHook, makeWrapper, callPackage, fontconfig, writeText
+{ lib, stdenvNoCC, makeWrapper, callPackage, fontconfig, writeText
 , dutchGodot ? callPackage ./godot.nix { }
 }:
 let
@@ -30,24 +30,13 @@ stdenvNoCC.mkDerivation {
       ../assets/sfx/card_flip.mp3
       ../assets/sfx/beer_drink.mp3
       ../assets/sfx/chicken.mp3
-      ../webrtc/webrtc.gdextension
-      ../webrtc/lib/libwebrtc_native.linux.template_debug.x86_64.so
-      ../webrtc/LICENSE.webrtc-native
-      ../webrtc/LICENSE.libdatachannel
-      ../webrtc/LICENSE.libjuice
-      ../webrtc/LICENSE.libsrtp
-      ../webrtc/LICENSE.mbedtls
-      ../webrtc/LICENSE.plog
-      ../webrtc/LICENSE.usrsctp
     ];
   };
 
-  nativeBuildInputs = [ autoPatchelfHook makeWrapper ];
-  buildInputs = [ stdenv.cc.cc.lib (lib.getLib fontconfig) ];
+  nativeBuildInputs = [ makeWrapper ];
+  buildInputs = [ (lib.getLib fontconfig) ];
   dontBuild = true;
   dontStrip = true;
-  # Patch before importing, so Godot can load the bundled native extension.
-  dontAutoPatchelf = true;
 
   installPhase = ''
     runHook preInstall
@@ -55,7 +44,6 @@ stdenvNoCC.mkDerivation {
     cp -R . "$out/share/dutch-server/"
     mv "$out/share/dutch-server/server/project.godot" "$out/share/dutch-server/project.godot"
     chmod -R u+w "$out/share/dutch-server"
-    autoPatchelf "$out/share/dutch-server/webrtc/lib"
 
     export XDG_DATA_HOME="$TMPDIR/godot-data"
     export XDG_CONFIG_HOME="$TMPDIR/godot-config"
@@ -84,7 +72,7 @@ stdenvNoCC.mkDerivation {
 
   passthru.godot = dutchGodot;
   meta = {
-    description = "Authoritative Dutch WebRTC game server";
+    description = "Authoritative Dutch WebSocket game server";
     platforms = [ "x86_64-linux" ];
     mainProgram = "dutch-server";
   };

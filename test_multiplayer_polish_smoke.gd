@@ -18,12 +18,12 @@ func _run() -> void:
 		quit(1)
 
 func _test_room_code_persistence(sm: Node, failures: Array[String]) -> void:
-	sm.set_last_room_code("ZZTOP9")
+	sm.set_last_room_code("wss://game.example.test/Play")
 	sm.set_player_name("SmokeTester")
-	if sm.get_last_room_code() != "ZZTOP9":
+	if sm.get_last_room_code() != "wss://game.example.test/Play":
 		failures.append("last_room_code round-trip failed")
 	if sm.get_player_name() != "SmokeTester":
 		failures.append("player_name round-trip failed")
-	sm.set_last_room_code("  abcd99  ")
-	if sm.get_last_room_code() != "ABCD99":
-		failures.append("room code should be trimmed and uppercased on save")
+	sm.set_last_room_code("  wss://game.example.test/MixedCase  ")
+	if sm.get_last_room_code() != "wss://game.example.test/MixedCase":
+		failures.append("server URL should be trimmed without changing its case")

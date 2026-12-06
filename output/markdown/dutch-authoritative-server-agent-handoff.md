@@ -1,3 +1,5 @@
+> Historical WebRTC deployment record. This document and its companion PDF describe the previous protocol. For the current secure WebSocket architecture and migration, read [nix/README.md](../../nix/README.md), [nix/DEPLOYMENT.md](../../nix/DEPLOYMENT.md) and [walkthrough.md](../../walkthrough.md). Earlier runtime evidence does not verify the new service.
+
 ---
 document_type: agent_handoff
 report_date: 2026-12-05

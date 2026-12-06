@@ -114,7 +114,7 @@ layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_colors/caret_color = Color(1, 1, 1, 1)
 theme_override_colors/placeholder_color = Color(0.8, 0.8, 0.9, 1)
-placeholder_text = "ROOM_CODE"
+placeholder_text = "wss://your-server/"
 
 [node name="JoinButton" type="Button" parent="LeftMargin/VBox/SetupPanel/HBoxConnection"]
 custom_minimum_size = Vector2(0, 44)
@@ -232,7 +232,7 @@ theme_override_constants/separation = 12
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.85, 0.2, 1)
 theme_override_font_sizes/font_size = 20
-text = "Room Code: "
+text = "Server: "
 horizontal_alignment = 0
 
 [node name="CopyCodeButton" type="Button" parent="LeftMargin/VBox/ActiveLobbyPanel/HBoxRoomCode"]
@@ -240,14 +240,14 @@ layout_mode = 2
 theme_override_colors/font_hover_color = Color(1, 0, 1, 1)
 theme_override_colors/font_color = Color(0, 1, 1, 1)
 theme_override_font_sizes/font_size = 22
-text = "COPY_CODE"
+text = "COPY_URL"
 flat = true
 
 [node name="StartHintLabel" type="Label" parent="LeftMargin/VBox/ActiveLobbyPanel"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_font_sizes/font_size = 14
-text = "Host needs at least 2 human players to start."
+text = "The server starts automatically when enough players join."
 
 [node name="StartButton" type="Button" parent="LeftMargin/VBox/ActiveLobbyPanel"]
 layout_mode = 2

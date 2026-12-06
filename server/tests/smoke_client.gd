@@ -1,7 +1,7 @@
 extends Node
 
 # Run this scene in a staged baseline client project, not the authority process.
-# No UI is involved: all requests still travel through real WebRTC/Godot RPCs.
+# No UI is involved: all requests still travel through real WebSocket/Godot RPCs.
 var deadline_msec: int = 0
 var initialized: bool = false
 var attempted_spoof: bool = false
@@ -101,8 +101,29 @@ func _on_snapshot() -> void:
 		# Registration must derive identity from the sending transport peer.
 		NetworkManager._register_player.rpc_id(1, {"name": "FORGED", "is_host": true}, 1)
 		attempted_spoof = true
-		_schedule("initial_peek_done", 0.3)
+		# Quotas and ownership are enforced on the authority, not just by UI.
+		GameManager.request_action.rpc_id(1, "initial_peek_done")
+		GameManager.request_action.rpc_id(1, "request_peek", {"owner_idx": (local_idx + 1) % expected_players, "card_idx": 0})
+		GameManager.request_action.rpc_id(1, "request_peek", {"owner_idx": local_idx, "card_idx": "bad type"})
+		for slot in range(3):
+			GameManager.request_action.rpc_id(1, "request_peek", {"owner_idx": local_idx, "card_idx": slot})
+		_schedule("initial_peek_done", 0.6)
 		return
+	for owner in range(GameManager.num_players):
+		for slot in range(GameManager.players_info[owner].hand.size()):
+			var hand_card: CardData = GameManager.players_info[owner].hand[slot]
+			var permitted := state == GameManager.GameState.INITIAL_PEEK and owner == local_idx and slot < 2 and not GameManager.mp_initial_peek_finished
+			if hand_card.identity_known and not permitted and state != GameManager.GameState.GAME_OVER:
+				_fail("Snapshot leaked a hidden hand identity")
+				return
+	if GameManager.drawn_card_data != null:
+		if GameManager.drawn_card_data.identity_known != (GameManager.current_player_index == local_idx):
+			_fail("Pending draw visibility does not match its owner")
+			return
+	for deck_card in GameManager.deck_manager.deck:
+		if deck_card.identity_known:
+			_fail("Client obtained a deck identity")
+			return
 	for player in GameManager.players_info:
 		if player["name"] == "FORGED":
 			_fail("Authority accepted a forged registration")
@@ -162,7 +183,7 @@ func _on_snapshot() -> void:
 		if count != 52:
 			_fail("Card conservation violated: %d" % count)
 			return
-		print("PASS: baseline WebRTC client; lobby probes; %d human seats; four-card deal; initial peek; forged registration; rejected invalid action; full turn cycle; 52 cards" % expected_players)
+		print("PASS: WebSocket client; lobby probes; %d human seats; four-card deal; initial peek; forged registration; rejected invalid action; full turn cycle; 52 cards" % expected_players)
 		_finish(0)
 
 func _schedule(action: String, delay_sec: float) -> void:
