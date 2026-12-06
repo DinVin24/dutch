@@ -18,7 +18,7 @@ scripts = ("game_manager.gd", "network_manager.gd", "settings_manager.gd", "card
 resources = (
     "assets/music/main_menu.mp3", "assets/music/game_music.wav",
     "assets/sfx/card_flip.mp3", "assets/sfx/beer_drink.mp3", "assets/sfx/chicken.mp3",
-    "server/dedicated_server.gd", "server/dedicated_server.tscn",
+    "server/dedicated_server.gd", "server/dedicated_server.tscn", "server/room_session.gd",
 )
 for relative in (*scripts, *resources):
     target = output / relative

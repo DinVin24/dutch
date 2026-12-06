@@ -123,10 +123,27 @@ var global_ability_counts: Dictionary = {
 	"polarity_shift": 0
 }
 var last_ability_event: Dictionary = {}
+var is_room_instance: bool = false
+var room_session: Node = null
 var last_debug_event: String = ""
 var jump_in_validating: bool = false
 
 const DEBUG_LOG_PATH := "user://game_debug.log"
+
+func _rpc_target() -> Node:
+	if is_room_instance and GameManager != null:
+		return GameManager
+	return self
+
+func _room_players() -> Dictionary:
+	if is_room_instance and room_session != null:
+		return room_session.players
+	return NetworkManager.players
+
+func _room_match_settings() -> Dictionary:
+	if is_room_instance and room_session != null:
+		return room_session.match_settings
+	return NetworkManager.match_settings
 
 func debug_log(category: String, message: String) -> void:
 	var line := "[%s] [%s] %s" % [Time.get_datetime_string_from_system(), category, message]
@@ -149,6 +166,9 @@ func _ready():
 	
 	ability_manager = AbilityManager.new()
 	add_child(ability_manager)
+	
+	if is_room_instance:
+		return
 	
 	NetworkManager.player_connected.connect(_on_network_player_connected)
 	NetworkManager.player_disconnected.connect(_on_peer_disconnected)
@@ -243,7 +263,8 @@ func stop_all_music() -> void:
 	stop_game_music()
 
 func play_sfx(stream: AudioStream) -> void:
-	if not stream: return
+	if not stream or is_room_instance or NetworkManager.dedicated_server:
+		return
 	var p = AudioStreamPlayer.new()
 	p.stream = stream
 	p.bus = "SFX"
@@ -306,23 +327,26 @@ func initialize_game(p_count: int = 4):
 	is_multiplayer = multiplayer.multiplayer_peer != null \
 		and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer) \
 		and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
-	var log_file := FileAccess.open(DEBUG_LOG_PATH, FileAccess.WRITE)
-	if log_file:
-		log_file.store_line("[%s] [init] New match (%d players, mp=%s)" % [
-			Time.get_datetime_string_from_system(), count, str(is_multiplayer)
-		])
-		log_file.close()
+	if not NetworkManager.dedicated_server:
+		var log_file := FileAccess.open(DEBUG_LOG_PATH, FileAccess.WRITE)
+		if log_file:
+			log_file.store_line("[%s] [init] New match (%d players, mp=%s)" % [
+				Time.get_datetime_string_from_system(), count, str(is_multiplayer)
+			])
+			log_file.close()
 	
+	var active_players := _room_players()
+	var active_settings := _room_match_settings()
 	var networked_players = []
 	if is_multiplayer:
 		# Copy the dictionary values and sort by ID to ensure deterministic ordering
-		var keys = NetworkManager.players.keys()
+		var keys = active_players.keys()
 		keys.sort()
 		for k in keys:
-			networked_players.append({"peer_id": k, "info": NetworkManager.players[k]})
+			networked_players.append({"peer_id": k, "info": active_players[k]})
 		
 		# Set settings
-		easy_mode = NetworkManager.match_settings["cards_visibility"] == 1
+		easy_mode = active_settings["cards_visibility"] == 1
 		tutorial_mode = false # Disallow tutorial in multiplayer
 		
 	# Note: easy_mode and tutorial_mode are intentionally NOT reset here — they are set
@@ -352,7 +376,7 @@ func initialize_game(p_count: int = 4):
 			"score": 0,
 			"hand": [], # CardData objects
 			"can_call_dutch": true,
-			"beers": NetworkManager.match_settings["beers"] if is_multiplayer else 3,
+			"beers": active_settings["beers"] if is_multiplayer else 3,
 			"money": 0,
 			"abilities": ["", "", "", "", "", ""],
 			"is_eliminated": false,
@@ -612,14 +636,31 @@ func request_action(action: String, args: Dictionary = {}):
 	var has_online_transport := multiplayer.multiplayer_peer != null \
 		and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
 	if has_online_transport:
-		if not multiplayer.is_server() or not is_multiplayer:
+		if not multiplayer.is_server():
 			return # Only the server processes requests
 		var sender_id = multiplayer.get_remote_sender_id()
 		if sender_id == 0:
 			sender_id = multiplayer.get_unique_id()
+		if not is_room_instance and NetworkManager.dedicated_server:
+			var room_gm: Node = NetworkManager.get_room_game_manager_for_peer(sender_id)
+			if room_gm == null:
+				return
+			room_gm._process_remote_action(sender_id, action, args)
+			return
+		if not is_multiplayer:
+			return
 		player_idx = peer_to_idx.get(sender_id, -1)
 	elif is_multiplayer or multiplayer.get_remote_sender_id() != 0:
 		return
+	_execute_validated_action(player_idx, action, args)
+
+func _process_remote_action(sender_id: int, action: String, args: Dictionary) -> void:
+	if not is_multiplayer:
+		return
+	var player_idx: int = int(peer_to_idx.get(sender_id, -1))
+	_execute_validated_action(player_idx, action, args)
+
+func _execute_validated_action(player_idx: int, action: String, args: Dictionary) -> void:
 		
 	if player_idx == -1:
 		return
@@ -731,7 +772,7 @@ func _handle_game_over():
 	
 	# Increment persistent wins if the local human player won
 	var local_human_idx := local_player_idx if is_multiplayer else 0
-	if winner_id == local_human_idx:
+	if not NetworkManager.dedicated_server and winner_id == local_human_idx:
 		SettingsManager.increment_matches_won()
 		
 	game_over.emit(winner_id)
@@ -830,7 +871,7 @@ func _on_network_player_connected(peer_id: int, info: Dictionary) -> void:
 	])
 	mp_disconnect_recovered.emit(reconnect_idx)
 	NetworkManager.start_match.rpc_id(peer_id, num_players)
-	sync_match_state.rpc_id(peer_id, _build_mp_sync_payload(peer_id))
+	_rpc_target().sync_match_state.rpc_id(peer_id, _build_mp_sync_payload(peer_id))
 	_mp_broadcast_state_if_server()
 
 func _begin_peer_disconnect_grace(peer_id: int, player_idx: int) -> void:
@@ -1478,8 +1519,9 @@ func _request_private_peek(player_idx: int, owner_idx: int, card_idx: int) -> bo
 		if peer_id > 1:
 			# Same reliable RPC stream: apply the recipient view before opening its card.
 			_mp_sync_seq += 1
-			sync_match_state.rpc_id(peer_id, _build_mp_sync_payload(peer_id))
-			acknowledge_private_peek.rpc_id(peer_id, owner_idx, card_idx, initial)
+			var target := _rpc_target()
+			target.sync_match_state.rpc_id(peer_id, _build_mp_sync_payload(peer_id))
+			target.acknowledge_private_peek.rpc_id(peer_id, owner_idx, card_idx, initial)
 	return true
 
 @rpc("authority", "call_remote", "reliable")
@@ -1509,9 +1551,11 @@ func _mp_broadcast_state_if_server() -> void:
 	if players_info.is_empty():
 		return
 	_mp_sync_seq += 1
+	var active_players := _room_players()
+	var target := _rpc_target()
 	for peer_id in peer_to_idx:
-		if NetworkManager.players.has(peer_id):
-			sync_match_state.rpc_id(int(peer_id), _build_mp_sync_payload(int(peer_id)))
+		if active_players.has(peer_id):
+			target.sync_match_state.rpc_id(int(peer_id), _build_mp_sync_payload(int(peer_id)))
 
 func _build_mp_sync_payload(recipient_peer_id: int = -1) -> Dictionary:
 	var recipient_idx := int(peer_to_idx.get(recipient_peer_id, -1))
@@ -1729,20 +1773,35 @@ func emit_player_emote(player_idx: int, emote_id: String, respect_cooldown: bool
 	if respect_cooldown:
 		_emote_cooldown_until[player_idx] = Time.get_ticks_msec() / 1000.0 + EMOTE_COOLDOWN_SEC
 	if is_multiplayer:
-		broadcast_player_emote.rpc(player_idx, emote_id)
+		var target := _rpc_target()
+		if is_room_instance or NetworkManager.dedicated_server:
+			var active_players := _room_players()
+			for peer_id in peer_to_idx:
+				if active_players.has(peer_id):
+					target.broadcast_player_emote.rpc_id(int(peer_id), player_idx, emote_id)
+		else:
+			target.broadcast_player_emote.rpc(player_idx, emote_id)
 	else:
 		player_emoted.emit(player_idx, emote_id)
 	return true
 
 @rpc("any_peer", "call_local", "reliable")
 func request_player_emote(emote_id: String) -> void:
-	if not is_multiplayer or not multiplayer.is_server():
-		return
-	if not is_valid_emote_id(emote_id):
+	if not multiplayer.is_server():
 		return
 	var sender_id := multiplayer.get_remote_sender_id()
 	if sender_id == 0:
 		sender_id = multiplayer.get_unique_id()
+	if not is_room_instance and NetworkManager.dedicated_server:
+		var room_gm: Node = NetworkManager.get_room_game_manager_for_peer(sender_id)
+		if room_gm != null:
+			room_gm._handle_remote_emote(sender_id, emote_id)
+		return
+	_handle_remote_emote(sender_id, emote_id)
+
+func _handle_remote_emote(sender_id: int, emote_id: String) -> void:
+	if not is_multiplayer or not is_valid_emote_id(emote_id):
+		return
 	var player_idx: int = int(peer_to_idx.get(sender_id, -1))
 	if player_idx == -1:
 		return

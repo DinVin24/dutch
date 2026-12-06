@@ -19,6 +19,7 @@ stdenvNoCC.mkDerivation {
       ../server/project.godot
       ../server/dedicated_server.gd
       ../server/dedicated_server.tscn
+      ../server/room_session.gd
       ../network_manager.gd
       ../game_manager.gd
       ../settings_manager.gd
