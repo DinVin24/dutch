@@ -44,3 +44,22 @@ and verify public certificate issuance/renewal plus interactive native/web/Andro
 play. Rebuild/publish clients from the same protocol revision. Temporary runtime
 tests/tunnel were stopped and test listeners were absent; production was not
 activated or restarted by this work. Linux QA opt-in has already been granted.
+
+## Preservation before Codex worktree removal
+
+The Lead requested retiring this Codex checkout so Antigravity can use
+codex/secure-websocket-multiplayer in the primary laptop checkout. The preservation
+pass found no untracked source work and one tracked local change: Godot's detected
+3D compression/mipmap metadata for chicken.bmp. That generated source metadata
+is retained in this checkpoint; the image bytes and gameplay code are unchanged.
+No new gameplay or visual verification is claimed for this metadata-only change.
+
+All delegated workers had completed. The Godot editor that held this checkout
+open is no longer present in the process inspection. Ignored files were only
+Godot cache/editor state, regenerable UIDs, Python bytecode and screenshot import
+metadata; no additional meaningful ignored source work required upload or a
+separate recovery archive. Credentials and generated caches are not added.
+The branch and PR #78 stay intact; no merge or deployment is part of removal.
+After verifying this commit on the authoritative GitHub branch and a clean tree,
+the coordinator may remove/archive the idle worktree through the app lifecycle.
+Do not switch or overwrite the primary laptop checkout's existing changes.
