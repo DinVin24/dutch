@@ -7,7 +7,7 @@ Dutch este un joc de cărți 3D, multiplayer, rules-heavy, construit în **Godot
 > - **Membrii echipei**: Acest proiect a fost realizat de: **Preotesoiu Vlad**, **Simionov Teodora**, **Șoltuzu Emanuel**, **Telejman Alexandru** și **Vatavu Emilian**, toți de la **grupa 232**.
 > - **Checklist Barem MDS 2026**: Acest document (`README.md`) centralizează toate criteriile de notare din barem.
 > - **Raport Utilizare AI**: [ai_usage_report.md](ai_usage_report.md) detaliază exhaustiv trasabilitatea utilizării instrumentelor de inteligență artificială în toate fazele de dezvoltare.
-> - **Design & Arhitectură**: [DESIGN.md](DESIGN.md) documentează structura tehnică a jocului, diagramele FSM (Finite State Machine), fluxul multiplayer WebRTC și wireframe-urile interfeței.
+> - **Design & Arhitectură**: [DESIGN.md](DESIGN.md) documentează structura tehnică a jocului, diagramele FSM (Finite State Machine), fluxul multiplayer WebSocket și wireframe-urile interfeței.
 > - **Artefacte Externe Realizate**: Live demo, demo-ul offline și eseul individual reprezintă livrabile de predare finalizate, chiar dacă nu toate sunt stocate în mod direct în acest repository.
 
 ---
@@ -26,11 +26,11 @@ Conform regulamentului disciplinei Modele de Dezvoltare Software:
 ### A. Implementarea (Nota A)
 
 - `[x]` **Live demo pentru aplicația dezvoltată**
-  - **Status**: Finalizat. Jocul, interfețele și serverul de signaling sunt complet implementate.
+  - **Status**: Finalizat. Jocul și interfețele sunt implementate; transportul dedicat WebSocket și protecția cărților sunt descrise mai jos.
   - **Demo & Build-uri live disponibile public**:
     - 🌐 [dutch-20 pe itch.io](https://dinvin24.itch.io/dutch-20)
     - 📦 [GitHub Releases](https://github.com/DinVin24/dutch/releases)
-  - **Fișiere relevante**: [game_board_3d.tscn](game_board_3d.tscn), [lobby.tscn](lobby.tscn), [export_presets.cfg](export_presets.cfg), [signaling_server/server.js](signaling_server/server.js).
+  - **Fișiere relevante**: [game_board_3d.tscn](game_board_3d.tscn), [lobby.tscn](lobby.tscn), [export_presets.cfg](export_presets.cfg).
   - **Deployment automat**: Pipeline-ul CI/CD rulează exportul automat pentru Windows și Web ([.github/workflows/qa-pipeline.yml](.github/workflows/qa-pipeline.yml)).
 
 - `[x]` **Minim 2 agenți AI integrați în produs**
@@ -47,7 +47,7 @@ Conform regulamentului disciplinei Modele de Dezvoltare Software:
   - **Fișiere relevante**: [debug/lan_2pc_runbook.md](debug/lan_2pc_runbook.md), [run_experimental_qa.sh](run_experimental_qa.sh).
 
 - `[x]` **Temă originală**
-  - **Status**: Finalizat. Jocul Dutch 3D nu este o aplicație web clasică sau o reutilizare din semestrul 1. Este un joc de cărți complex, cu memorie, bluff, FSM strict, logică WebRTC multiplayer și agenți AI locali.
+  - **Status**: Finalizat. Jocul Dutch 3D nu este o aplicație web clasică sau o reutilizare din semestrul 1. Este un joc de cărți complex, cu memorie, bluff, FSM strict, logică WebSocket multiplayer și agenți AI locali.
 
 ---
 
@@ -144,30 +144,32 @@ Ciocanele cumpărate sunt plasate în cabinetul personal (maximum 6 sloturi). Tr
 
 ### 1. Cerințe Preliminare
 * **Godot Engine**: Versiunea **4.6.x** (recomandat 4.6.1 sau 4.6.2).
-* **Node.js**: Versiunea LTS (pentru serverul de signaling).
 
 ### 2. Rulare Locală
-Pentru a porni jocul în mod normal:
-1. Pornirea serverului de signaling:
-   ```bash
-   cd signaling_server
-   npm install
-   npm start
-   ```
-2. Deschiderea proiectului în Godot:
-   ```bash
-   godot4 --path .
-   ```
-   *(Înlocuiește `godot4` cu calea către executabilul tău Godot dacă nu este în PATH)*
+Deschide proiectul cu Godot 4.6.x: `godot4 --path .`. Modul solo rămâne local.
+Multiplayer folosește un server dedicat, fără Node.js, Render, STUN/TURN sau extensii WebRTC.
 
 ### 3. Testare Multiplayer Locală
-Pentru a testa conexiunea WebRTC direct pe aceeași mașină:
-* În Windows, folosește scriptul PowerShell inclus:
-  ```powershell
-  ./run_two_instances.ps1
-  ```
-  Acesta va lansa automat două instanțe ale jocului pentru a testa interacțiunea în rețea.
-* Alternativ, introduceți un nume în Lobby, creați o cameră pe o instanță, copiați codul și alăturați-vă din a doua instanță. Implicit, jocul se conectează la serverul public de signaling `wss://dutch-signaling.onrender.com`.
+Pregătește proiectul headless minimal și importă-l de două ori pe un checkout nou
+(prima trecere importă resursele audio):
+
+```sh
+python3 nix/stage-source.py --output /tmp/dutch-server-test
+godot4 --headless --path /tmp/dutch-server-test --editor --import --quit
+godot4 --headless --path /tmp/dutch-server-test --editor --import --quit
+godot4 --headless --path /tmp/dutch-server-test
+```
+
+În două instanțe ale jocului, introdu un nume. Jocul se conectează automat la `wss://maestriisigma.ro`; jucătorii nu aleg și nu introduc adresa serverului. Primul jucător apasă `CREATE_ROOM` pentru a obține un cod unic de cameră (6 caractere), iar prietenii introduc codul și apasă `JOIN_ROOM`. Serverul începe automat după minimum doi oameni (maximum patru per cameră) și poate găzdui simultan mai multe camere izolate în același proces.
+Testele automate folosesc un override intern pentru loopback, disponibil numai în build-uri debug; acesta nu este o setare pentru jucători. Pentru internet, clientul folosește `wss://maestriisigma.ro` cu certificat valid. Nu mai există găzduire peer-to-peer din client sau semnalizare Render/WebRTC. Exporturile Windows/Web/Android și serverul trebuie reconstruite împreună pentru acest protocol; build-urile vechi nu sunt compatibile.
+
+Teste dedicate, separate de pipeline-ul experimental Linux:
+
+```sh
+godot4 --headless --path /tmp/dutch-server-test res://server/tests/verify_private_views.tscn
+godot4 --headless --path /tmp/dutch-server-test res://server/tests/verify_reconnect_tokens.tscn
+python3 server/tests/run_websocket_smoke.py --godot /path/to/godot4 --project /tmp/dutch-server-test
+```
 
 ### 4. Rulare QA Headless (Suita de Teste Logică)
 * **Linux**:
@@ -185,13 +187,28 @@ Pentru a testa conexiunea WebRTC direct pe aceeași mașină:
 
 ## 🖥️ Server autoritativ NixOS
 
-Configurația [nix/example-vps.nix](nix/example-vps.nix) pornește un server Godot 4.6.1 headless care controlează regulile și starea meciului, fără să ocupe un loc de jucător. Build-urile existente se conectează prin **Join** cu codul publicat în jurnalul serverului, folosind serviciul de signaling existent. Serverul Node de signaling, singur, nu poate controla jocul.
+Un singur proces Godot headless gestionează mai multe camere izolate simultan (`ServerRoomSession` + instanțe dedicate `GameManager`), controlând regulile și toate informațiile ascunse fără să ocupe un loc de jucător. Nginx primește conexiuni WSS cu TLS și le transmite către Godot pe `127.0.0.1:9080`. NixOS gestionează certificatul și reînnoirea ACME. Porturile publice sunt 80/443; accesul SSH și politica existentă a gazdei se păstrează.
 
-Pentru un VPS NixOS nou, adaugă o singură dată importul modulului și rulează `python3 deploy/deploy.py YOUR_SSH_TARGET`. Scripturile transferă commitul ales și lasă Nix să construiască și să activeze serverul folosind dependențele fixate. Vezi [pașii scurți de deployment](nix/DEPLOYMENT.md).
+Clienții primesc cărți necunoscute și numărul cărților din pachet, discard public,
+cartea trasă doar pentru jucătorul curent și peek-uri aprobate de server (două inițiale,
+un singur obiectiv pentru Damă). La final, mâinile și scorurile devin publice.
+TLS protejează transportul; confidențialitatea provine și din faptul că serverul nu
+trimite identitățile ascunse și izolează starea și mesajele fiecărei camere.
+Cunoașterea codului de cameră permite intrarea într-o cameră în așteptare (până la 4 locuri),
+dar după începerea meciului reconectarea necesită tokenul secret aleator legat de adresa serverului,
+codul camerei, generația meciului și locul respectiv, în intervalul de grație de 15 secunde.
+Numele afișat nu dovedește proprietatea unui loc. Tokenurile se schimbă la fiecare meci;
+închiderea aplicației sau repornirea serverului le invalidează.
 
-Instrucțiunile de build, configurarea systemd/firewall și limitele protocolului sunt în [nix/README.md](nix/README.md). Protocolul actual transmite identitatea cărților către clienți; autoritatea serverului nu oferă încă protecția informațiilor ascunse.
-
-Politica pentru VM este în [nix/host-policy.nix](nix/host-policy.nix). Instalarea permanentă NixOS 26.11, pornirea de pe disc, recuperarea automată și testele cu doi/patru clienți originali sunt verificate în [walkthrough.md](walkthrough.md). Ghidul pentru mentenanță este disponibil ca [PDF](output/pdf/dutch-authoritative-server-maintainer-report.pdf) și [Markdown pentru agenți](output/markdown/dutch-authoritative-server-agent-handoff.md), cu glosar și explicații ale setărilor Nix, fără datele private ale VPS-ului.
+Pașii pentru domeniu/DNS, configurarea Nginx și migrarea sunt în
+[nix/DEPLOYMENT.md](nix/DEPLOYMENT.md); explicațiile de mentenanță sunt în
+[nix/README.md](nix/README.md). Configurația de exemplu folosește exclusiv valori
+rezervate pentru evaluare. Operatorul trebuie să furnizeze domeniul și contactul ACME
+în configurația privată înainte de activare. Implementarea și verificările de test
+nu reprezintă activare în producție; [walkthrough.md](walkthrough.md) separă dovezile
+observate de testele vizuale, exporturi și certificatele publice încă neverificate.
+Rapoartele din `output/` despre vechiul server WebRTC sunt evidență istorică și nu
+descriu acest protocol.
 
 ---
 
@@ -243,7 +260,7 @@ Pentru o navigare rapidă în structura proiectului:
   * [game_manager.gd](game_manager.gd) - Managerul central de stări și logica autoritativă.
   * [deck_manager.gd](deck_manager.gd) - Gestionarea pachetului de cărți și a teancului de discard.
   * [ability_manager.gd](ability_manager.gd) - Logica pentru ciocane și abilități speciale.
-  * [network_manager.gd](network_manager.gd) - Configurația WebRTC și sync-ul stărilor în multiplayer.
+  * [network_manager.gd](network_manager.gd) - Transportul WebSocket dedicat și sync-ul stărilor în multiplayer.
 * **Integrare AI & Evals**:
   * [game_assistant.gd](game_assistant.gd) / [assistant_overlay.gd](assistant_overlay.gd) - Logica asistentului Chippy.
   * [llm_player_agent.gd](llm_player_agent.gd) / [agent_tool_registry.gd](agent_tool_registry.gd) - Logica botului autonom.

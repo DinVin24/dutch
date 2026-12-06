@@ -1,6 +1,7 @@
 extends Node
 
 const SETTINGS_FILE_PATH = "user://settings.cfg"
+const DEFAULT_SERVER_URL = "wss://maestriisigma.ro"
 
 const CONFIGURABLE_ACTIONS = [
 	"game_end_turn",
@@ -102,7 +103,7 @@ func get_last_room_code() -> String:
 	return ""
 
 func set_last_room_code(code: String) -> void:
-	var trimmed := code.strip_edges().to_upper()
+	var trimmed := code.strip_edges()
 	if trimmed == "":
 		return
 	config.set_value("multiplayer", "last_room_code", trimmed)

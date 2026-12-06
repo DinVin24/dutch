@@ -157,14 +157,14 @@ func _apply_atlas_textures():
 
 	# Front Face
 	# Optimization: only rebuild material if data changed
-	if _current_suit == data.suit and _current_rank == data.rank:
+	if _current_suit == data.suit and _current_rank == data.rank and front_face.get_surface_override_material(0) != null and back_face.get_surface_override_material(0) != null:
 		return
 		
 	_current_suit = data.suit
 	_current_rank = data.rank
 
-	var row = SUIT_ORDER.find(data.suit.capitalize())
-	var col = RANK_ORDER.find(data.rank.capitalize())
+	var row = SUIT_ORDER.find(data.suit.capitalize()) if data.identity_known else 4
+	var col = RANK_ORDER.find(data.rank.capitalize()) if data.identity_known else 0
 	if row == -1 or col == -1: 
 		print("Card3D Error: Rank/Suit not found: ", data.rank, "/", data.suit)
 		return

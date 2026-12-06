@@ -29,8 +29,26 @@ jobs:
       - name: Make QA Script Executable
         run: chmod +x run_experimental_qa.sh
 
+      - name: Import Godot resources
+        run: '"$GODOT_BIN" --headless --path . --editor --import --quit'
+
       - name: Run Experimental QA Pipeline
         run: ./run_experimental_qa.sh
+
+      - name: Verify recipient privacy, reconnect credentials and unknown-card rendering
+        run: |
+          "$GODOT_BIN" --headless --path . res://server/tests/verify_private_views.tscn
+          "$GODOT_BIN" --headless --path . res://server/tests/verify_reconnect_tokens.tscn
+          "$GODOT_BIN" --headless --path . res://server/tests/verify_unknown_render.tscn
+          "$GODOT_BIN" --headless --path . --script res://test_multiplayer_polish_smoke.gd
+
+      - name: Verify real two- and four-client WebSocket games
+        run: |
+          python3 nix/stage-source.py --output "$RUNNER_TEMP/dutch-websocket"
+          "$GODOT_BIN" --headless --path "$RUNNER_TEMP/dutch-websocket" --editor --import --quit
+          "$GODOT_BIN" --headless --path "$RUNNER_TEMP/dutch-websocket" --editor --import --quit
+          python3 server/tests/run_websocket_smoke.py --godot "$GODOT_BIN" --project "$RUNNER_TEMP/dutch-websocket"
+          python3 server/tests/run_lobby_flow.py --godot "$GODOT_BIN" --project . --server-project "$RUNNER_TEMP/dutch-websocket"
 
   build:
     needs: test

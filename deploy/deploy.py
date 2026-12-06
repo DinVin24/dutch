@@ -14,9 +14,6 @@ SOURCES = (
     "card_data.gd", "deck_manager.gd", "ability_manager.gd",
     "assets/music/main_menu.mp3", "assets/music/game_music.wav",
     "assets/sfx/card_flip.mp3", "assets/sfx/beer_drink.mp3", "assets/sfx/chicken.mp3",
-    "webrtc/webrtc.gdextension",
-    "webrtc/lib/libwebrtc_native.linux.template_debug.x86_64.so",
-    "webrtc/LICENSE.*",
 )
 
 

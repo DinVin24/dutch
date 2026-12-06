@@ -1,6 +1,8 @@
 extends Resource
 class_name CardData
 
+@export var identity_known: bool = true
+
 @export var suit: String = "Clubs"
 @export var rank: String = "Ace"
 @export var point_value: int = 1
@@ -31,4 +33,4 @@ func recalc_point_value() -> int:
 	return int(point_value * point_modifier)
 
 func display_name() -> String:
-	return "%s of %s" % [rank, suit]
+	return "%s of %s" % [rank, suit] if identity_known else "Unknown card"

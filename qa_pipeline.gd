@@ -77,7 +77,7 @@ func start_pipeline():
 	# PHASE 7: JUMP IN
 	await phase_jump_in_all_players()
 	
-	# PHASE 8: MP sync payload logic (mock, no WebRTC)
+	# PHASE 8: recipient sync payload logic (mock transport)
 	await phase_mp_sync_logic()
 	
 	print("\n[QA] ALL GRANULAR LOGIC PHASES AND PLAYER TURNS VERIFIED.")
@@ -381,28 +381,27 @@ func phase_mp_sync_logic() -> void:
 	gm.local_player_idx = 0
 	gm.current_player_index = 0
 	gm.player_draw_card()
-	payload = gm._build_mp_sync_payload()
+	var draw_payload: Dictionary = gm._build_mp_sync_payload(2)
 	gm._mp_sync_seq += 1
-	payload["seq"] = gm._mp_sync_seq
-	
-	gm.local_player_idx = 1
-	gm._apply_mp_sync_payload(payload)
-	if gm.drawn_card_data == null:
-		print("[QA FAIL] MP client missing drawn_card_data after draw sync")
-	else:
-		print("[QA PASS] MP client received drawn_card_data")
-	
-	gm.local_player_idx = 0
+	draw_payload["seq"] = gm._mp_sync_seq
+	# Finish the real server action before replacing this shared test object's
+	# state with a recipient view. A client view cannot drive authoritative play.
 	gm.player_discard_drawn_card()
 	await _await_resolution()
-	payload = gm._build_mp_sync_payload()
-	payload["drawn"] = null
+	var discard_payload: Dictionary = gm._build_mp_sync_payload(2)
 	gm._mp_sync_seq += 1
-	payload["seq"] = gm._mp_sync_seq
+	discard_payload["seq"] = gm._mp_sync_seq
 	gm.local_player_idx = 1
-	gm._apply_mp_sync_payload(payload)
+	gm._apply_mp_sync_payload(draw_payload)
+	if gm.drawn_card_data == null or gm.drawn_card_data.identity_known:
+		print("[QA FAIL] MP observer must receive an unknown pending draw")
+		quit(1)
+	else:
+		print("[QA PASS] MP observer received pending back without identity")
+	gm._apply_mp_sync_payload(discard_payload)
 	if gm.drawn_card_data != null:
 		print("[QA FAIL] MP client drawn_card_data not cleared after discard sync")
+		quit(1)
 	else:
 		print("[QA PASS] MP client drawn_card cleared after discard sync")
 

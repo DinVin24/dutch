@@ -19,19 +19,19 @@ fi
 source_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
 pin=$(nix --extra-experimental-features nix-command eval --raw --file "$source_dir/nix/nixpkgs.nix")
 nixos-rebuild switch -I "nixpkgs=$pin" --max-jobs 1 --cores 1
-echo 'Waiting for the game room...'
+echo 'Waiting for the loopback WebSocket listener...'
 for _ in $(seq 1 60); do
   invocation=$(systemctl show dutch-server -p InvocationID --value)
   if [[ -n $invocation ]]; then
-    room=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat |
-      sed -n 's/^DUTCH_ROOM_CODE=//p' | tail -n 1)
-    if systemctl is-active --quiet dutch-server && [[ -n $room ]] &&
+    listener=$(journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat |
+      sed -n 's/^DUTCH_WEBSOCKET_READY=//p' | tail -n 1)
+    if systemctl is-active --quiet dutch-server && [[ -n $listener ]] &&
         [[ $(systemctl show dutch-server -p InvocationID --value) == "$invocation" ]]; then
-      printf 'Dutch is running. Join code: %s\n' "$room"
+      printf 'Godot is listening on %s. Verify Nginx/TLS before sharing the configured wss:// endpoint.\n' "$listener"
       exit 0
     fi
   fi
   sleep 2
 done
-echo 'No room yet. Inspect: journalctl -u dutch-server -b' >&2
+echo 'No listener yet. Inspect: journalctl -u dutch-server -b' >&2
 exit 1
