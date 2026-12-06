@@ -7,7 +7,6 @@ const TEST_HOST := "127.0.0.1"
 const SCREENSHOT_DIR := "res://debug/test_runs"
 const HANDSHAKE_WAIT_SECONDS := 5.0
 const AUTO_START_PLAYER_COUNT := 2
-const AUTO_START_SEED := 424242
 const CHECKPOINT_DELAYS := [1.0, 1.2, 1.2]
 const FULL_GAME_TURNS := 4
 const MAX_FULL_GAME_TURNS := 100
@@ -18,7 +17,8 @@ const TEST_SCREEN_INDEX := 1
 const CONSOLE_SCREEN_INDEX := 0
 const LIVE_LOG_HOST := "res://.debug/mp/live_server.log"
 const LIVE_LOG_CLIENT := "res://.debug/mp/live_client.log"
-## Hard cap for the WebRTC handshake. If game_started never fires, quit instead of hanging forever.
+## Historical layout harness; use server/tests/run_websocket_smoke.py for transport QA.
+## Hard cap for the WebSocket handshake. If game_started never fires, quit instead of hanging forever.
 const CONNECTION_TIMEOUT_SEC := 40.0
 
 enum TestRole {
@@ -69,7 +69,7 @@ func _on_server_lost() -> void:
 	_test_log("SERVER LOST before game start")
 	print("DebugLayoutTest: [MP TEST] server disconnected before game start")
 
-## Quit gracefully if the WebRTC handshake never completes, so the peer never hangs forever.
+## Quit gracefully if the WebSocket handshake never completes, so the peer never hangs forever.
 func _start_connection_watchdog() -> void:
 	var elapsed := 0.0
 	while elapsed < CONNECTION_TIMEOUT_SEC:
@@ -191,22 +191,15 @@ func _apply_window_layout() -> void:
 func _bootstrap_network_role() -> void:
 	# Ensure Multiplayer peers are only auto-started in explicit test mode.
 	if _role == TestRole.HOST:
-		NetworkManager.set_local_player_name("TestHost")
-		var started: bool = bool(NetworkManager.host_game())
-		if started:
-			print("DebugLayoutTest: Host started via WebRTC")
-			_test_log("host_game started, awaiting room code")
-			call_deferred("_wait_for_host_room_code")
-		else:
-			push_warning("DebugLayoutTest: Failed to start host on port %d" % _test_port)
-			_test_log("FAILED to start host")
+		push_error("Player hosting was removed. Run the dedicated server and use --client --room-code ws://127.0.0.1:9080 for this layout harness.")
+		get_tree().quit(2)
 		return
 
 	NetworkManager.set_local_player_name("TestClient")
 	var room_code := _resolve_room_code()
 	var connected: bool = bool(NetworkManager.join_game(room_code))
 	if connected:
-		print("DebugLayoutTest: Client attempting to join via WebRTC room=%s" % room_code)
+		print("DebugLayoutTest: Client attempting to join via WebSocket endpoint=%s" % room_code)
 		_test_log("client join_game room=%s, awaiting handshake" % room_code)
 	else:
 		push_warning("DebugLayoutTest: Failed to connect client to room %s" % room_code)
@@ -222,7 +215,7 @@ func _resolve_room_code() -> String:
 		var path := String(args[idx + 1]).strip_edges()
 		if FileAccess.file_exists(path):
 			return FileAccess.get_file_as_string(path).strip_edges()
-	return "TEST"
+	return "ws://127.0.0.1:9080"
 
 func _wait_for_host_room_code() -> void:
 	const MAX_WAIT_SEC := 45.0
@@ -314,10 +307,6 @@ func _resolution_label() -> String:
 	return "%dx%d" % [size.x, size.y]
 
 func _on_network_connected(_id: int = -1, _info: Dictionary = {}) -> void:
-	if _role == TestRole.HOST and not _auto_match_started and NetworkManager.players.size() >= AUTO_START_PLAYER_COUNT:
-		_auto_match_started = true
-		print("DebugLayoutTest: Auto-starting multiplayer match players=%d seed=%d" % [AUTO_START_PLAYER_COUNT, AUTO_START_SEED])
-		NetworkManager.start_match.rpc(AUTO_START_PLAYER_COUNT, AUTO_START_SEED)
 	if _screenshot_taken:
 		return
 	_screenshot_taken = true

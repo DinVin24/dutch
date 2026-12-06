@@ -214,6 +214,7 @@ func _ready():
 	GameManager.polarity_shifted.connect(_on_polarity_shifted)
 	GameManager.pending_card_consumed.connect(_on_pending_card_consumed)
 	GameManager.multiplayer_sync_applied.connect(_on_multiplayer_sync_applied)
+	GameManager.private_peek_ready.connect(_on_private_peek_ready)
 	GameManager.mp_connection_status_changed.connect(_on_mp_connection_status_changed)
 	GameManager.mp_disconnect_grace_started.connect(_on_mp_disconnect_grace_started)
 	GameManager.mp_disconnect_recovered.connect(_on_mp_disconnect_recovered)
@@ -2556,9 +2557,18 @@ func _update_hand_visuals(player_idx: int, force_layout: bool = false):
 	var new_node_list = []
 	var pool = current_nodes.duplicate()
 	
-	for data in hand_data:
+	for slot in range(hand_data.size()):
+		var data: CardData = hand_data[slot]
 		var found_node = null
+		# Hidden cards have no identity to match. Slots are presentation positions,
+		# never permanent IDs that could track a blind swap or shuffle.
+		if _is_multiplayer_client() and slot < current_nodes.size() and is_instance_valid(current_nodes[slot]):
+			found_node = current_nodes[slot]
+			found_node.data = data
+			pool.erase(found_node)
 		for node in pool:
+			if found_node != null or _is_multiplayer_client():
+				break
 			if not is_instance_valid(node):
 				continue
 			# Primary: reference match (singleplayer / host)
@@ -2580,7 +2590,7 @@ func _update_hand_visuals(player_idx: int, force_layout: bool = false):
 			# Check if we can reuse the pending card
 			if is_instance_valid(pending_card) and (
 				pending_card.data == data or 
-				(pending_card.data != null and pending_card.data.rank == data.rank and pending_card.data.suit == data.suit)
+				(data.identity_known and pending_card.data != null and pending_card.data.identity_known and pending_card.data.rank == data.rank and pending_card.data.suit == data.suit)
 			):
 				var card_node = pending_card
 				card_node.name = "HandCard_" + str(card_node.get_instance_id())
@@ -2795,9 +2805,36 @@ func _start_peek_phase() -> void:
 		if is_instance_valid(c3d) and c3d is Card3D:
 			c3d.set_highlight(true)
 			c3d.set_interactive(true)
+	if _is_multiplayer_client():
+		if GameManager.mp_initial_peek_finished:
+			_set_all_cards_interactive(false)
+			_show_message("Waiting for the other players to finish peeking.")
+		else:
+			# Reconnect restores only the same two grants, never a new quota.
+			for slot in GameManager.mp_initial_peek_slots:
+				_on_private_peek_ready(_human_ui_idx(), int(slot), true)
 
 func _initial_peek_is_local_card(node: Node) -> bool:
 	return node in player_hands[_human_ui_idx()]
+
+func _on_private_peek_ready(owner_idx: int, card_idx: int, initial: bool) -> void:
+	if owner_idx < 0 or owner_idx >= player_hands.size() or card_idx < 0 or card_idx >= player_hands[owner_idx].size():
+		return
+	var card: Card3D = player_hands[owner_idx][card_idx]
+	if not is_instance_valid(card) or not card.data.identity_known:
+		return
+	# Refresh the face texture after the authoritative snapshot replaced a back.
+	card.setup(GameManager.players_info[owner_idx].hand[card_idx])
+	if initial and GameManager.current_state == GameManager.GameState.INITIAL_PEEK:
+		if card not in _initial_peek_memorized:
+			_initial_peek_show_card(card)
+	elif not initial and GameManager.can_player_complete_peek_ability(_human_ui_idx()):
+		_set_all_cards_interactive(false)
+		card.set_interactive(true)
+		_is_preparing_ability = true
+		card.is_being_peeked = true
+		card.animate_flip(true, -1.0, false)
+		_show_message("Click the card again to hide it.")
 
 func _initial_peek_show_card(card: Card3D) -> void:
 	_initial_peek_log("OPEN %s %s" % [card.data.rank, card.data.suit])
@@ -2888,7 +2925,10 @@ func _on_card_clicked(node, data):
 				_initial_peek_log("ignored — max memorized, hide open cards first")
 				_show_message("Hide peeked cards first (click them again).")
 				return
-			_initial_peek_show_card(peek_card)
+			if _is_multiplayer_client():
+				_send_action("request_peek", {"owner_idx": p_idx, "card_idx": player_hands[p_idx].find(node)})
+			else:
+				_initial_peek_show_card(peek_card)
 		
 		GameManager.GameState.TURN_RESOLVE_DRAWN:
 			if p_idx == GameManager.local_player_idx:
@@ -2929,6 +2969,9 @@ func _on_card_clicked(node, data):
 				_show_message("Hide the peeked card first (click it again).")
 				return
 				
+			if _is_multiplayer_client():
+				_send_action("request_peek", {"owner_idx": p_idx, "card_idx": player_hands[p_idx].find(node)})
+				return
 			_set_all_cards_interactive(false)
 			node.set_interactive(true) # ensure it can be clicked again to hide
 			_is_preparing_ability = true

@@ -69,124 +69,56 @@ stateDiagram-v2
 
 ## Multiplayer Sequences
 
-### Host-Authoritative Player Action And Sync
+The dedicated server is seatless peer 1. Native, web and Android clients send
+requests through WSS to Nginx, which forwards to Godot on loopback. Godot retains
+the complete deck and every hidden identity. No shuffle seed is sent to clients.
+One server process hosts multiple isolated rooms concurrently (`ServerRoomSession`),
+each with its own 6-character room code and `GameManager` authority; no signaling
+service or player hosting remains.
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    participant PlayerUI as Acting Player GameBoard3D
-    participant HostGM as Host GameManager
-    participant Support as DeckManager / AbilityManager
-    participant HostBoard as Host GameBoard3D
-    participant RemoteBoard as Remote Client GameBoard3D
-
-    alt acting player is the host
-        PlayerUI->>HostGM: request_action(action, args)
-    else acting player is a client
-        PlayerUI->>HostGM: request_action.rpc_id(1, action, args)
+    participant Client as Player client
+    participant TLS as Nginx TLS proxy
+    participant Net as Server NetworkManager
+    participant Room as ServerRoomSession
+    participant GM as Room GameManager
+    Client->>TLS: WSS connection + create/join room_code
+    TLS->>Net: loopback WebSocket
+    Net->>Room: lookup/create room & validate capacity/token
+    Room->>GM: trusted peer-to-seat mapping
+    Client->>GM: request_action(action, typed arguments) via room route
+    GM->>GM: validate seat, phase, turn, ownership and peek quota
+    GM->>GM: apply strict match FSM rules
+    loop each registered recipient in that room only
+        GM-->>Client: recipient snapshot (backs, deck_count, public data, allowed reveals)
     end
-
-    HostGM->>HostGM: validate sender seat + FSM gate
-
-    alt draw_card
-        HostGM->>Support: draw_card()
-        HostGM->>HostGM: TURN_START_DRAW -> TURN_RESOLVE_DRAWN
-        HostGM-->>HostBoard: turn_started + card_drawn_to_pending
-    else discard_drawn or swap_drawn
-        HostGM->>Support: mutate discard / hand / money / beers
-        HostGM->>HostGM: resolve Queen, Jack, or TURN_END_CHOICE
-        HostGM-->>HostBoard: discard + hand + state signals
-    else play_ability
-        HostGM->>HostGM: state_before_ability = current_state
-        HostGM->>HostGM: TURN_* -> STATE_PLAYING_ABILITY
-        HostGM->>Support: AbilityManager.execute(...)
-        Support-->>HostGM: resume_from_ability() or state change
-    else jump-in
-        HostGM->>HostGM: save resume state
-        HostGM->>HostGM: TURN_* -> TURN_JUMP_IN_SELECTION
-        HostGM->>HostGM: validate rank match or fail with penalty
-    end
-
-    HostGM->>HostGM: _build_mp_sync_payload()
-    HostGM-->>RemoteBoard: sync_match_state(payload) RPC
-    RemoteBoard->>RemoteBoard: _apply_mp_sync_payload()
-    RemoteBoard->>RemoteBoard: refresh board, prompts, HUD, seat view
-```
-
-### Disconnect Grace, Reconnect, And Timeout
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Player as Dropped Player
-    participant Signal as Signaling / WebRTC
-    participant HostNet as Host NetworkManager
-    participant HostGM as Host GameManager
-    participant Others as Other Clients
-
-    Player-xSignal: transport drops
-    Signal-->>HostNet: peer_disconnected(peer_id)
-    HostNet-->>HostGM: player_disconnected signal
-    HostGM->>HostGM: _begin_peer_disconnect_grace(peer_id, player_idx)
-    HostGM->>HostGM: clear peer mapping + start 15s deadline
-    HostGM-->>Others: sync_match_state(disc_pending snapshot)
-    Others->>Others: show "Holding seat for 15s"
-
-    alt player rejoins before deadline
-        Player->>Signal: join same room with same player name
-        Signal-->>HostNet: new peer connected
-        HostNet-->>HostGM: player_connected(peer_id, info)
-        HostGM->>HostGM: find pending seat by player name
-        HostGM->>HostGM: rebind peer_to_idx / idx_to_peer
-        HostGM-->>Player: start_match.rpc_id(peer_id, num_players, 0)
-        HostGM-->>Player: sync_match_state(current payload)
-        HostGM-->>Others: sync_match_state(recovered payload)
-        Others->>Others: show "reconnected"
-    else timeout expires
-        HostGM->>HostGM: _tick_pending_disconnect_grace()
-        HostGM->>HostGM: _resolve_peer_disconnect_timeout()
-        HostGM->>HostGM: mark player eliminated and bot
-        alt timed-out seat had the active turn
-            HostGM->>HostGM: clear pending drawn card if needed
-            HostGM->>HostGM: next_turn()
-        else timed-out seat was the jump-in actor
-            HostGM->>HostGM: clear jump-in and resume saved state
-        end
-        HostGM-->>Others: sync_match_state(timeout payload)
-        Others->>Others: show "timed out and was removed"
+    opt authorized initial or Queen peek
+        GM-->>Client: private_peek_ready after recipient snapshot
+        Client->>Client: show permitted identity, then hide on click
     end
 ```
 
-### Play-Again Vote And Rematch Bootstrap
+Initial peeks grant exactly two distinct own slots. Queen grants one target only
+to the active caster; Jack swaps stay blind. Pending draw identity goes only to
+its owner. Grants reference the actual server card, so replacing a slot cannot
+reveal its new identity. Completed phases and new deals revoke active grants.
+Game-over hands/scores are public. Clients may remember legitimately seen cards,
+but receive no stable card ID that could trace a hidden shuffle.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Human as Any Human Player
-    participant HostNet as Host NetworkManager
-    participant AllBoards as All GameBoard3D Scenes
-    participant GM as GameManager
-
-    Human->>HostNet: vote_play_again.rpc()
-    HostNet->>HostNet: append unique voter
-    HostNet->>HostNet: count non-bot humans in GameManager.players_info
-    HostNet-->>AllBoards: update_play_again_status(voted, total)
-    AllBoards->>AllBoards: update "Play Again (voted/total)"
-
-    alt all humans voted
-        HostNet->>HostNet: clear votes
-        HostNet-->>AllBoards: start_match.rpc(total_players, new_seed)
-        AllBoards->>GM: pending_mp_player_count = total
-        AllBoards->>GM: pending_match_seed = new_seed
-        AllBoards->>AllBoards: _on_network_game_started()
-        AllBoards->>AllBoards: _reset_board_for_new_match()
-        alt host board
-            AllBoards->>GM: initialize_game(4)
-        else client board
-            AllBoards->>AllBoards: wait for fresh host sync payload
-        end
-    end
-```
+A dropped peer loses its seat mapping while the server holds that seat for 15
+seconds. Registration may recover it only with its private cryptographically
+random token, the matching room code, and a live grace deadline; names are labels.
+Knowing a room code allows joining a waiting room before the match starts, but never
+replaces a reconnect token during an active match. Tokens never enter rosters or
+snapshots, expire after grace, and rotate for each new match. A client keeps its
+token in memory for the same `(server_endpoint, room_code)` pair; closing it or
+joining a different room forgets the credential.
+Reconnect reuses existing peek quotas. Expired seats are eliminated and initial
+peek quorum is reevaluated. Rematches require votes from every connected eligible
+human and at least the configured minimum; the server alone initializes/shuffles
+and sends a fresh recipient view. Public WSS/ACME runtime verification is separate
+from pure Nix evaluation and local gameplay tests.
 
 ## Component Ownership
 
@@ -215,8 +147,8 @@ flowchart LR
 
     subgraph Network["Multiplayer Transport"]
         Net["NetworkManager"]
-        Signal["WebSocket signaling server"]
-        RTC["WebRTCMultiplayerPeer"]
+        Signal["Nginx TLS proxy"]
+        RTC["WebSocketMultiplayerPeer"]
     end
 
     subgraph AI["Bots And Agent Tools"]
@@ -352,34 +284,24 @@ flowchart TB
         direction TB
         S1["Title"]
         S2["Name row<br/>label + name input"]
-        S3["Connection row<br/>room code input + Host button + Join button"]
-        S4["Status / error label"]
+        S3["Connection row<br/>CREATE_ROOM // room code input + JOIN_ROOM"]
+        S4["Stats + wrapped status/error label"]
         S5["Back button"]
         S1 --> S2 --> S3 --> S4 --> S5
     end
 
     subgraph ActivePanel["ActiveLobbyPanel wireframe"]
         direction TB
-        A1["Header row<br/>room code label + host IP or 'Connected to Host' + copy button"]
-        A2["Body row"]
-        A3["Start hint"]
-        A4["Start match button"]
+        A1["Header row<br/>Room Code label (expanded) + COPY_CODE button"]
+        A2["Connected players list"]
+        A3["Wrapped start hint with shareable room code"]
         A5["Back button"]
-        A1 --> A2 --> A3 --> A4 --> A5
-
-        subgraph BodyRow["Body row split"]
-            direction LR
-            B1["Players list"]
-            B2["Settings pane<br/>abilities toggle<br/>fill bots toggle<br/>beer count<br/>card visibility"]
-        end
+        A1 --> A2 --> A3 --> A5
     end
 
     SetupState --> SetupPanel
     ActiveState --> ActivePanel
-    S3 -. host flow .-> A1
-    S3 -. join flow .-> A1
-    B2 -. host mode: editable .-> A4
-    B2 -. client mode: read-only .-> B1
+    S3 -. create/join room .-> A1
 ```
 
 ### In-Match HUD And 3D Board

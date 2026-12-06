@@ -1,7 +1,7 @@
 extends Node
 
 # Run this scene in a staged baseline client project, not the authority process.
-# No UI is involved: all requests still travel through real WebRTC/Godot RPCs.
+# No UI is involved: all requests still travel through real WebSocket/Godot RPCs.
 var deadline_msec: int = 0
 var initialized: bool = false
 var attempted_spoof: bool = false
@@ -23,11 +23,20 @@ var finishing: bool = false
 var test_exit_code: int = 0
 
 func _ready() -> void:
-	var room := OS.get_environment("DUTCH_TEST_ROOM")
+	var server_url := OS.get_environment("DUTCH_TEST_ROOM")
 	var username := OS.get_environment("DUTCH_TEST_NAME")
+	var room_code := OS.get_environment("DUTCH_TEST_CODE")
+	var mode := "join"
+	var code_file := ""
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--room="):
-			room = argument.trim_prefix("--room=")
+			server_url = argument.trim_prefix("--room=")
+		elif argument.begins_with("--code="):
+			room_code = argument.trim_prefix("--code=")
+		elif argument == "--create":
+			mode = "create"
+		elif argument.begins_with("--code-file="):
+			code_file = argument.trim_prefix("--code-file=")
 		elif argument.begins_with("--name="):
 			username = argument.trim_prefix("--name=")
 		elif argument.begins_with("--players="):
@@ -36,17 +45,27 @@ func _ready() -> void:
 				_fail("--players must be 2, 3, or 4")
 				return
 			expected_players = int(requested_players)
-	if room.is_empty() or username.is_empty():
-		_fail("DUTCH_TEST_ROOM and DUTCH_TEST_NAME are required")
+	if server_url.is_empty() or username.is_empty() or (mode == "join" and room_code.is_empty()):
+		_fail("Server URL, username, and --create or --code are required")
 		return
+	NetworkManager._test_endpoint = server_url
 	NetworkManager.set_local_player_name(username)
 	NetworkManager.lobby_error.connect(_fail)
 	NetworkManager.server_disconnected.connect(func(): _fail("Server disconnected"))
+	NetworkManager.room_joined.connect(func(joined_code: String) -> void:
+		print("DUTCH_TEST_ROOM_CODE=%s" % joined_code)
+		if not code_file.is_empty():
+			var f := FileAccess.open(code_file, FileAccess.WRITE)
+			if f != null:
+				f.store_string(joined_code)
+				f.close()
+	)
 	multiplayer.connected_to_server.connect(_probe_before_match)
 	GameManager.multiplayer_sync_applied.connect(_on_snapshot)
 	deadline_msec = Time.get_ticks_msec() + 90000
-	if not NetworkManager.join_game(room):
-		_fail("Could not begin joining room")
+	var ok: bool = NetworkManager.create_room() if mode == "create" else NetworkManager.join_room(room_code)
+	if not ok:
+		_fail("Could not begin room %s" % mode)
 
 func _process(_delta: float) -> void:
 	if finishing:
@@ -101,8 +120,29 @@ func _on_snapshot() -> void:
 		# Registration must derive identity from the sending transport peer.
 		NetworkManager._register_player.rpc_id(1, {"name": "FORGED", "is_host": true}, 1)
 		attempted_spoof = true
-		_schedule("initial_peek_done", 0.3)
+		# Quotas and ownership are enforced on the authority, not just by UI.
+		GameManager.request_action.rpc_id(1, "initial_peek_done")
+		GameManager.request_action.rpc_id(1, "request_peek", {"owner_idx": (local_idx + 1) % expected_players, "card_idx": 0})
+		GameManager.request_action.rpc_id(1, "request_peek", {"owner_idx": local_idx, "card_idx": "bad type"})
+		for slot in range(3):
+			GameManager.request_action.rpc_id(1, "request_peek", {"owner_idx": local_idx, "card_idx": slot})
+		_schedule("initial_peek_done", 0.6)
 		return
+	for owner in range(GameManager.num_players):
+		for slot in range(GameManager.players_info[owner].hand.size()):
+			var hand_card: CardData = GameManager.players_info[owner].hand[slot]
+			var permitted := state == GameManager.GameState.INITIAL_PEEK and owner == local_idx and slot < 2 and not GameManager.mp_initial_peek_finished
+			if hand_card.identity_known and not permitted and state != GameManager.GameState.GAME_OVER:
+				_fail("Snapshot leaked a hidden hand identity")
+				return
+	if GameManager.drawn_card_data != null:
+		if GameManager.drawn_card_data.identity_known != (GameManager.current_player_index == local_idx):
+			_fail("Pending draw visibility does not match its owner")
+			return
+	for deck_card in GameManager.deck_manager.deck:
+		if deck_card.identity_known:
+			_fail("Client obtained a deck identity")
+			return
 	for player in GameManager.players_info:
 		if player["name"] == "FORGED":
 			_fail("Authority accepted a forged registration")
@@ -162,7 +202,7 @@ func _on_snapshot() -> void:
 		if count != 52:
 			_fail("Card conservation violated: %d" % count)
 			return
-		print("PASS: baseline WebRTC client; lobby probes; %d human seats; four-card deal; initial peek; forged registration; rejected invalid action; full turn cycle; 52 cards" % expected_players)
+		print("PASS: WebSocket client; lobby probes; %d human seats; four-card deal; initial peek; forged registration; rejected invalid action; full turn cycle; 52 cards" % expected_players)
 		_finish(0)
 
 func _schedule(action: String, delay_sec: float) -> void:

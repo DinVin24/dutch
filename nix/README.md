@@ -1,201 +1,112 @@
 # Authoritative Dutch server on NixOS
 
-This module runs the current game's rules engine in a headless Godot **4.6.1**
-process. It uses the repository's existing Linux WebRTC GDExtension and the same
-RPC paths, signatures and snapshot format as client revision `890f83b`.
+Dutch uses one headless Godot 4.6.1 process on one VPS. Clients connect directly
+with Godot's built-in `WebSocketMultiplayerPeer`; Nginx terminates TLS and forwards
+the connection to `127.0.0.1:9080`. The NixOS ACME module issues and renews the
+certificate and reloads Nginx. There is no Render signaling service, SDP/ICE,
+STUN/TURN server, WebRTC extension, container or additional hosting platform.
 
-For a new VPS, use the [short deployment instructions](DEPLOYMENT.md): one
-module import and `python3 deploy/deploy.py YOUR_SSH_TARGET`. The two small scripts
-upload committed source and call the normal NixOS build/activation tools.
-Package builds and checks use the shared [`nixpkgs.nix`](nixpkgs.nix) pin by default.
-The detailed notes below explain the application module and its limits.
+## Connection and capacity
 
-## Protocol and client connection
+Clients always connect to `wss://maestriisigma.ro`. Players enter their name and
+choose `CREATE_ROOM`, or enter a friend's 6-character code and choose `JOIN_ROOM`.
+There is no server URL field or saved endpoint preference. Legacy saved URL values
+are ignored. This is the managed game service, not a player hosting interface.
+Native, web and Android clients must all be rebuilt with the server protocol;
+old published exports cannot connect. Android requires the Internet export permission.
+Only debug test scenes can set `NetworkManager._test_endpoint` to a literal
+`ws://127.0.0.1:<port>` or `ws://[::1]:<port>` endpoint. Release builds ignore it.
 
-The Node service in `signaling_server/` only relays SDP and ICE candidates.
-It does not execute game rules. Godot peer **1** is the authority: clients send
-`GameManager.request_action` to it and receive `sync_match_state` snapshots.
+Peer 1 runs the authority without occupying a player seat and hosts multiple isolated
+rooms concurrently in one process (default up to 32 active rooms via `DUTCH_MAX_ROOMS`,
+each running its own `ServerRoomSession` and `GameManager` instance). Within a room,
+two humans start a five-second countdown and up to four can join before it expires.
+Knowing a room code allows joining a waiting room before the match starts; once a
+match is running, no new players can enter without that room's seat reconnect token.
+Empty rooms are cleaned up automatically without restarting the server process, while
+restarting the service ends all in-memory matches and invalidates reconnect credentials.
 
-Existing Windows, Web and Android exports hardcode
-`wss://dutch-signaling.onrender.com`. The dedicated process registers a room on
-that endpoint too. Players choose **Join**, then enter the room code printed as
-`DUTCH_ROOM_CODE=ABCD` in the server journal. Players do not enter the VPS IP and
-do not press Host. Installing a different signaling server cannot redirect
-already-exported clients.
+TLS protects traffic between clients and Nginx. Hidden-card privacy comes from
+the game protocol: only the server has the full deck and hidden hands. Client
+snapshots carry card backs/counts, public discards and rule-authorized private
+reveals, scoped strictly per room and recipient. Sending every card over an encrypted
+connection would still disclose those cards to that client. The local proxy hop and VPS
+operator are trusted. Reconnect credentials are private bearer secrets bound to
+server endpoint, room code, match generation and seat, not display names or accounts;
+see the implementation and validation records for their tested lifetime.
 
-The authority has no playable seat. By default, two registered humans start a
-five-second countdown; up to four can join before it expires. The service deals
-four face-down cards per human and waits for each client's initial-peek
-completion. All seats are human; this deployment does not add bot seats.
-Match options use the current defaults: three beers, normal card visibility,
-and abilities enabled. No changes were made to card scoring or the match FSM.
+## Operator configuration
+
+Import `nix/deployment.nix` from the installed host's private
+`/etc/nixos/configuration.nix`, retaining existing hardware, boot, disk, network,
+users, SSH and state-version settings. Supply your own values there:
+
+```nix
+services.dutch-server = {
+  domain = "YOUR_PUBLIC_DNS_HOSTNAME";
+  acmeEmail = "YOUR_CONTACT_EMAIL";
+};
+```
+
+The module rejects missing values. Enabling this deployment accepts the ACME
+provider's terms through `security.acme.acceptTerms`. DNS A/AAAA records must
+point to this VPS, and TCP 80/443 must reach it for HTTP challenges and WSS.
+Do not publish an AAAA record unless IPv6 actually reaches the host. Keep your
+SSH port allowed at both the host and provider firewall. Godot's private port
+must not be exposed. The module adds no UDP ports or ranges; remove any former
+WebRTC UDP opening from separately managed provider/host policies when migrating.
+
+`domain` has no production default. `example-vps.nix` uses `example.invalid` and a
+reserved email solely for evaluation, never as deployable DNS configuration.
+Optional settings are `port` (9080), `minPlayers` (2), `startDelay` (5 seconds),
+`package`, and `openFirewall` (true). The port is loopback-only even when changed.
+Disabling `openFirewall` leaves public-port policy to the operator.
 
 ## Build and inspect before activation
 
-From a checkout containing these changes on an **x86_64 NixOS** host:
+On an x86_64 NixOS host, from the reviewed checkout:
 
-```bash
+```sh
 nix-build ./nix -A server
 nix-instantiate --eval --strict --json --expr 'import ./nix/check.nix {}'
 ```
 
-The second command evaluates an isolated example configuration, including its
-assertions and generated systemd unit. It does not activate or install a system.
-The package downloads the official 4.6.1 engine with a pinned SHA-512 hash,
-patches the engine and WebRTC library for NixOS, and imports the minimal project
-during the build. The immutable package contains rules scripts and their audio
-preloads, without the 3D assets, client UI, node_modules or Git history.
+The first builds the small server package; the second evaluates an isolated
+example, reports failed assertions, service settings, firewall, proxy and ACME
+renewal timer. Neither command activates a NixOS generation or requests a real
+certificate. `check.nix` intentionally uses reserved example DNS values.
+The pinned engine is patched for NixOS; the package imports only the rules,
+network scripts and required audio resources. Native WebRTC libraries, 3D assets,
+client UI, node_modules, Git history and credentials are excluded.
 
-## Installed host configuration
+The systemd service uses a dynamic unprivileged user, a private state directory,
+read-only system protections and automatic restart. `host-policy.nix` remains an
+optional dedicated-VM policy with SSH hardening, bounded logs, resource limits,
+zram and garbage collection. Import the application module alone when the host
+already has its own policy. No disk layout, credentials or administrator account
+are created by these modules.
 
-Keep the checkout at a persistent location, such as `/srv/dutch`. Import the
-reviewed host policy from the host's existing `/etc/nixos/configuration.nix`
-(NixOS 26.11):
+For activation, logs and rollback, follow [DEPLOYMENT.md](DEPLOYMENT.md). Production
+activation is a separate operator action. A successful evaluation or local
+WebSocket test does not prove DNS, public TLS, certificate renewal, browser
+exports or visual gameplay. Historical WebRTC deployment checks do not verify
+this replacement protocol.
 
-```nix
-{
-  imports = [
-    ./hardware-configuration.nix
-    /srv/dutch/nix/host-policy.nix
-  ];
+## Optional isolated runtime check
 
-  services.dutch-server.enable = true;
-  # Retain this host's existing boot, storage, network, SSH and stateVersion settings.
-}
-```
+`sudo bash nix/tests/isolated-proxy.sh /absolute/path/to/checkout` builds the
+package, pinned Nginx/tools and the actual generated NixOS proxy configuration.
+It rewrites only test listeners/runtime paths to high loopback ports, uses a
+one-day localhost test certificate, runs `nginx -t`, and verifies a trusted TLS
+WebSocket upgrade. It never switches a NixOS generation or restarts services.
+The script leaves a bounded four-minute window for clients and then cleans up
+its test processes; logs and the certificate are in its printed temporary folder.
 
-`host-policy.nix` imports `module.nix` and adds the dedicated VM policy below.
-It does not contain a bootloader, disk layout, administrator account or public
-key. Those belong in the private host configuration. To use only the application
-module on an existing differently managed host, import `module.nix` or
-`example-vps.nix` instead. Configure the service with:
-
-```nix
-services.dutch-server = {
-  enable = true;
-  minPlayers = 2;  # 2..4
-  startDelay = 5;  # seconds, 0..300
-  openFirewall = true;
-  signalingUrl = "wss://dutch-signaling.onrender.com";
-};
-```
-
-The verified deployment currently has a minimal persistent source copy, not a
-complete Git checkout. It contains the package inputs and Nix files. To update
-it, supply reviewed source there or replace it with a complete reviewed checkout;
-do not assume `git pull` works in the existing minimal copy. Keep the private
-host configuration separate. Baseline staging with `--revision` needs a complete
-developer checkout with Git history.
-
-Build the host configuration before activating it:
-
-```bash
-sudo nixos-rebuild build
-sudo nixos-rebuild switch
-systemctl status dutch-server
-journalctl -u dutch-server -f
-```
-
-The service uses a dynamic unprivileged user, writable state under
-`/var/lib/dutch-server`, a read-only system view, no capabilities, and journald.
-It waits 15 seconds before restarting after signaling loss, startup failure, or the last player's
-departure. Each restart creates a **new room code**. One process owns one room;
-this module is not a multi-room matchmaking service. Restarting loses the active
-match; matches are not persisted.
-
-## Network requirements
-
-The service needs outbound DNS, HTTPS/WSS to Render, and STUN/UDP (the existing
-client configuration uses `stun:stun.l.google.com:19302`). A public IP directly
-on the server's interface is suitable. A host behind NAT also needs working ICE
-reachability; the existing build has no configured TURN relay.
-
-`openFirewall = true` opens inbound **UDP 1024–65535**. The bundled extension
-allocates dynamic ports and does not implement the newer extension's port-range
-settings. Opening only a conventional Godot/ENet port, or inventing a fixed
-WebRTC port setting, will not support this build. Apply the same range in any
-provider firewall. There is no inbound TCP game listener and this configuration
-does not expose a signaling TCP port. With `openFirewall = false`, provision
-equivalent UDP access yourself.
-
-## Current-build limits
-
-The server validates transport identity, turn ownership and gameplay actions.
-The unchanged snapshot protocol still sends clients every hand's rank/suit,
-the pending draw, and the complete deck. Face-down rendering is not network
-secrecy, and initial peeks occur locally. Protecting unknown card identities and
-enforcing which cards a client can inspect require a coordinated client update.
-
-Reconnect uses a display name during the existing 15-second grace period, with
-no secret reconnect token. Use this compatibility server for trusted players.
-Old exports also retain their "scores applied" flag across Play Again: the
-server keeps snapshot sequences monotonic so a rematch can run, but displaying
-the second round's results requires rebuilding clients with the included
-`start_match` reset. The first round's results use the existing behavior.
-
-## Dedicated VM policy
-
-`host-policy.nix` declares these settings separately from the reusable game
-module so importing the game into another NixOS machine does not silently
-change that machine's SSH or maintenance policy:
-
-| Setting | Effect |
-| --- | --- |
-| OpenSSH: no root login, no password or keyboard-interactive authentication | Administrators use the public keys declared in their private host configuration. |
-| Firewall enabled; OpenSSH firewall allowance | Preserve key-based administrative access alongside the game's UDP rule. |
-| `MemoryHigh = "256M"`, `MemoryMax = "768M"`, `TasksMax = 256` | Reclaim game memory above the soft threshold; impose a hard memory and task limit. A killed process is restarted by the service policy. |
-| Persistent journal: 200M disk, 50M runtime, 1G free target, 14 days | Bound normal log retention. Existing files are rotated according to journald's rules; these are not an exact filesystem quota. |
-| Dedicated debug messages on stdout; Godot file logging disabled, including `.pc`; stdout flushed | Keep service messages in the journal instead of a separate growing debug file. |
-| One Nix build job and one core | Limit competing build work on the small VM. |
-| Weekly Nix GC, `--delete-older-than 14d` | Remove eligible old generations and unreferenced outputs. The current system remains rooted; preserve rollback generations needed for longer. |
-| zram, zstd, 50% of RAM | Provide compressed swap capacity up to half RAM; this does not add physical memory. |
-| Periodic trim | Discard unused disk blocks where supported. |
-| UTC; clean `/tmp` at boot | Give logs one time basis and remove stale temporary files on reboot. |
-
-The QEMU guest-agent setting was removed because it had no demonstrated need
-for Dutch or a verified provider workflow. This repository correction was not
-deployed to the VPS from this side conversation; earlier runtime checks predate it.
-
-Do not import `nix/check.nix` into the host. Its fake container/root settings
-exist only to evaluate the modules without a particular machine. Evaluation
-is a configuration check, not an installation or a boot test.
-
-The [deployment helper](DEPLOYMENT.md) passes the shared Nixpkgs pin to
-`nixos-rebuild`; `nix-channel --update` does not change that checked-in pin.
-Use NixOS's normal `nixos-rebuild switch --rollback` to select the previous
-retained generation. It can interrupt a running match, and garbage-collected
-generations are unavailable. Redeploy an older Git commit if subsequent rebuilds
-should use its source too.
-
-## Focused verification
-
-`nix/stage-source.py` stages a small project for headless tests. `--revision
-890f83b` copies the original RPC/gameplay scripts for compatibility clients.
-Import a fresh stage twice with `godot --headless --editor --import`: Godot's
-first scan can report audio-preload errors before importing those resources;
-the second pass must be clean. The test scene is
-`res://server/tests/smoke_client.tscn` and takes `DUTCH_TEST_ROOM` and
-`DUTCH_TEST_NAME` environment variables, or command-line arguments:
-
-```bash
-godot --headless --path /tmp/dutch-compat-client \
-  res://server/tests/smoke_client.tscn -- --room=ABCD --name=Alice --players=2
-```
-
-Run the matching number of clients with different names; `--players` supports
-2, 3 or 4 and defaults to 2. Start them together before the lobby countdown
-ends. The driver sends invalid lobby and
-opening-turn requests before completing normal turns. See `walkthrough.md` for
-actual results and manual gameplay checks.
-
-The separately gated `run_experimental_qa.sh` pipeline was not run.
-
-The installed system, real disk boot, active firewall, controlled process
-recovery and empty-room recovery were verified. Two and four original-core
-clients passed their full-cycle checks after boot and exited cleanly. See
-`walkthrough.md` for observations, the test-driver cleanup repair and remaining
-release checks. Human and agent handoffs are in `output/pdf/` and
-`output/markdown/` respectively.
-
-References: [Godot dedicated servers](https://docs.godotengine.org/en/4.6/tutorials/export/exporting_for_dedicated_servers.html)
-and [WebRTC](https://docs.godotengine.org/en/4.6/tutorials/networking/webrtc.html).
+For real-client testing from another machine, forward local 29443 to the host's
+loopback 29443 with SSH. Copy only the printed public `cert.pem` to a temporary
+client project and set `network/tls/certificate_bundle_override` there. Run two
+`server/tests/smoke_client.tscn` clients against `wss://localhost:29443`, with
+different `--name` values and `--players=2`. This temporary CA trust preserves
+hostname validation; do not copy it into production clients. Client PASS results
+prove gameplay through the proxy, while the script's HTTP 101 alone proves only
+TLS and the upgrade. Neither proves public ACME issuance or renewal.

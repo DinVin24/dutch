@@ -154,3 +154,16 @@
     * **And** the same rule applies independently to 'Polarity Shift'
     * **And** these limits reset every time a new match is initialized
 
+
+## Dedicated multiplayer security follow-up
+
+- [/] As a player, I want hidden cards to be absent from my network data, including my own unpeeked slots, so memory and bluff remain meaningful. [KAN-157]
+  * Recipient protocol uses unknown slots and deck counts; initial peeks and Queen are server-authorized, draws private, Jack blind, final scoring public.
+  * Acceptance requires payload tests and rebuilt multi-client play; visual/device acceptance remains separate from headless checks.
+- [/] As a returning player, I want my secret session credential to recover only my seat within 15 seconds, so someone sharing my display name cannot impersonate me. [KAN-158]
+  * Wrong, missing, expired, live-seat and previous-match tokens are rejected; tokens rotate with each match and never enter public snapshots or rosters.
+- [/] As a maintainer, I want one NixOS VPS running Godot behind Nginx with managed certificates, so I can explain and operate multiplayer without a signaling platform or native transport plugin. [KAN-56]
+  * Godot is loopback-only, HTTP/HTTPS are public, SSH policy survives, and no broad game UDP range is added.
+  * Old clients must be rebuilt. Real domain/DNS, public certificate verification and production activation remain operator steps.
+- [/] As a player, I want to create or join a dedicated-server match using a short room code with a readable lobby layout across window sizes, while connecting automatically to maestriisigma.ro and keeping reconnect tokens room-scoped.
+  * Server hosts multiple isolated rooms concurrently; room codes gate waiting-room entry only, whereas active-match recovery requires the room-scoped secret token.
