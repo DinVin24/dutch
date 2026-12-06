@@ -1,6 +1,7 @@
 extends Node
 
 const SETTINGS_FILE_PATH = "user://settings.cfg"
+const DEFAULT_SERVER_URL = "wss://maestriisigma.ro"
 
 const CONFIGURABLE_ACTIONS = [
 	"game_end_turn",
@@ -96,13 +97,31 @@ func save_settings() -> void:
 
 	config.save(SETTINGS_FILE_PATH)
 
+func get_server_url() -> String:
+	if config.has_section_key("multiplayer", "server_url"):
+		var saved := str(config.get_value("multiplayer", "server_url", "")).strip_edges()
+		if saved != "":
+			return saved
+	# Migrate pre-room-code saved endpoint URL from last_room_code if present.
+	var legacy := get_last_room_code().strip_edges()
+	if legacy.begins_with("wss://") or legacy.begins_with("ws://"):
+		return legacy
+	return DEFAULT_SERVER_URL
+
+func set_server_url(url: String) -> void:
+	var trimmed := url.strip_edges()
+	if trimmed == "":
+		return
+	config.set_value("multiplayer", "server_url", trimmed)
+	config.save(SETTINGS_FILE_PATH)
+
 func get_last_room_code() -> String:
 	if config.has_section_key("multiplayer", "last_room_code"):
 		return str(config.get_value("multiplayer", "last_room_code", ""))
 	return ""
 
 func set_last_room_code(code: String) -> void:
-	var trimmed := code.strip_edges().to_upper()
+	var trimmed := code.strip_edges()
 	if trimmed == "":
 		return
 	config.set_value("multiplayer", "last_room_code", trimmed)

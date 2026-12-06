@@ -240,3 +240,219 @@ repeat, and no other tracked assets changed. Gameplay and server code are
 unchanged; unrelated untracked Jira reconstruction files are preserved.
 Independent review also confirmed GLB alignment, identical BIN bytes and import
 parameters matching the stable sibling texture. PR checks record the later CI result.
+
+## Secure dedicated WebSocket validation — 2026-12-06
+
+Validator reviewed Executor commit `57b6c3a` on
+`codex/secure-websocket-multiplayer` against `implementation_plan.md` and the
+README rules. Draft PR #78 targets `develop`. Jira KAN-157, KAN-158 and KAN-56
+are in review; acceptance, merge and production activation remain separate.
+The Lead explicitly authorized Linux experimental QA in GitHub Actions on
+2026-12-06. The integration agent subsequently observed the test job in
+[run 47577463673](https://github.com/DinVin24/dutch/actions/runs/47577463673)
+succeed at 22:33:58 UTC on December 5 (00:33:58 on December 6 in Bucharest).
+The Validator did not execute `run_experimental_qa.sh` locally.
+
+### Review of protocol, rules and lifecycle
+
+The active transport is dedicated-only `WebSocketMultiplayerPeer`, with peer 1
+remaining a non-playing authority. The Godot listener binds to `127.0.0.1`.
+Clients accept secure URLs and explicit literal-loopback development URLs;
+player-hosting, Render signaling, STUN/TURN and the native WebRTC extension have
+been removed from the active implementation. Client and server must be rebuilt
+together for protocol v2; old exported clients are incompatible.
+
+Recipient snapshots now contain empty dictionaries for unrevealed hand slots,
+including the recipient's own cards, a count instead of deck identities, public
+discards, and the pending draw identity only for its owner. Startup transmits no
+shuffle seed. Ability metadata uses a public allowlist. Snapshot broadcasts
+iterate registered mapped peers; reconnect snapshots use the same recipient
+builder. Initial peeks validate sender/owner/indices and at most two distinct
+slots, and completion requires exactly two. Queen authorizes one target for the
+active ability owner. The UI applies the private snapshot before acknowledging
+and flipping its card. Jack stays blind. Phase completion and new-deal/Perfect
+Match transitions revoke the relevant grants. Game-over hands and scores are
+intentionally public. No additional hidden-identity leak was found in the
+reviewed active RPC paths.
+
+Reconnect tokens are generated from 32 cryptographic random bytes, delivered
+through a private authority RPC, held in client process memory, and excluded
+from roster/snapshot/log dictionaries. The server registry binds credentials to
+seat and match generation and checks the existing disconnect deadline, live-seat
+mapping and elimination state. Display names do not prove ownership. Rematches
+rotate credentials and reset client snapshot/results state. Existing FSM,
+transport-sender action mapping and ability ownership checks are retained;
+public emote broadcasts now require authority.
+
+### Defects found during review and repairs
+
+The following reproduction cases were reported to the Executor and repaired in
+the reviewed commit:
+
+- Start three humans in INITIAL_PEEK; before one has two grants, eliminate that
+  human by drinking its remaining beers, then let both survivors complete their
+  peeks. Previously the eliminated human could no longer request peeks but still
+  blocked the completion quorum. The quorum now skips eliminated seats and is
+  reevaluated on elimination. Disconnect-grace expiry also reevaluates it, so
+  the last missing acknowledgment cannot strand the survivors.
+- Create a real Card3D from a new unknown card before any identity is revealed.
+  Previously the empty rank/suit matched the empty texture cache and returned
+  before either atlas material was created. The cache now requires initialized
+  front/back materials. The renderer regression checks unknown, Queen reveal,
+  then unknown again, including correct atlas cells and face-down state.
+- Join a mixed-case secure URL/path and return to the lobby. Previously the
+  legacy room-code setter uppercased the entire URL, changing its scheme/path
+  and preventing restoration. Settings now preserve the trimmed URL verbatim;
+  the persistence smoke checks URL case.
+
+### Verified checks and their source
+
+These are checks run and reported by the integration lead or implementation
+agents, with logs inspected where available; they are not represented as
+independent Validator executions:
+
+| Check | Observed result and boundary |
+| --- | --- |
+| Focused recipient payloads | PASS in `/tmp/dutch-private-test.log`; the integration agent also reported a clean final rerun including eliminated/grace-expired initial-peek regressions. Covers unknown own/opponent hands, count-only deck, no seed, private draw, initial/Queen quotas and revocation, blind Jack, public discard and README point values. |
+| Actual two/four-client WebSocket sessions | PASS for every client in `/var/folders/v4/hmh_p7yj47zbsfmtttpmtzlm0000gn/T/dutch-websocket-smoke-b3kazipf`. Exercises real loopback transport/RPC registration, privacy checks, forged/type/ownership/turn probes, four-card deal and a full turn cycle. This is native loopback protocol evidence, not public TLS or visual play. |
+| Reconnect-token checks | Integration agent reported PASS for `verify_reconnect_tokens.tscn`: actual WebSocket registration/private token delivery plus registry checks for missing/wrong tokens, live seat, deadline expiry, elimination, generation and rotation. Registry checks do not substitute for a full visual reconnect/rematch session. |
+| Real Card3D materials | Integration agent independently ran `verify_unknown_render.tscn`, exit 0 and PASS for unknown/reveal/unknown atlas materials and face-down state. The Validator's first attempt was blocked by the sandbox's Godot user-log directory before the test started; no pass is attributed to that attempt. |
+| Settings persistence | PASS reported and logged in `/tmp/dutch-final-settings.log`, including exact secure URL/path case. |
+| Full-project import | Integration agent reported successful final import without SCRIPT ERROR. The inspected earlier clean import log is `/tmp/dutch-secure-import-clean.log`; it contains the expected nested server project warning. macOS engine environment warnings are distinguished from script failures. |
+| NixOS evaluation | Nix agent reported no failed assertions, TCP SSH/80/443, no added UDP allowance, loopback upstream and Nginx WebSocket/TLS/ACME settings. This verifies evaluated configuration, not package/proxy runtime or production activation. |
+| Authorized Linux CI test job | Integration agent observed SUCCESS in run 47577463673: experimental QA, focused privacy/token/render/settings checks and actual two/four-client WebSocket sessions passed. Windows/Web/Android build/export job was still running at this append. |
+
+### Remaining evidence gates
+
+At the initial append, isolated Nix package/proxy runtime checks and export
+results were pending; they were completed below. Do not equate Nix evaluation with a
+built package, running reverse proxy, issued certificate or deployed service.
+No production activation was performed for this change. A real operator-owned
+domain, DNS/contact configuration and observed certificate issuance/renewal are
+still required for a production WSS claim.
+
+Manual native/web/Android visual sessions remain necessary for card animations,
+private initial/Queen peek open/hide behavior, blind Jack, correct/incorrect
+Jump-In and penalty presentation, Dutch final turns/results, a real returning
+client within/after grace, and consecutive rematch results. Headless payload,
+material and turn-cycle checks support those gates but do not claim they have
+been played visually. The VPS operator is trusted; bearer tokens identify a
+session credential, not an account. No GitHub issue was closed or PR merged by
+this validation work. Earlier deployment evidence above belongs to the former
+WebRTC generation and does not establish deployment of this new protocol.
+
+### Completed package, TLS-proxy and live-reconnect evidence
+
+The integration agent subsequently completed the isolated runtime check against
+the committed gameplay source from `57b6c3a`. Nix built
+`/nix/store/cilala3qlqybdsdz65yg2wdmlg4vin8a-dutch-server-0.1.0`, including a clean
+second Godot import. The actual NixOS-generated Nginx configuration was realized
+with its referenced include files; its build-time configuration analysis reported
+zero issues. `nginx -t` passed after isolating its listeners, certificate and
+runtime paths. Production NixOS configuration and systemd services were not
+activated or restarted.
+
+The packaged Godot listened on loopback 29080. The generated proxy ran on high
+loopback HTTP/TLS ports 29081/29443 with a temporary localhost certificate. A
+certificate-verified TLS request returned `HTTP/1.1 101 Switching Protocols`.
+Two native Godot clients then connected through an SSH tunnel to
+`wss://localhost:29443`, trusting only that temporary public certificate in a
+throwaway project's certificate-bundle setting. Both exited 0 with the full
+WebSocket-client PASS: registration, four-card deal, private initial peeks,
+forged/invalid-action rejection, full turn cycle and 52-card conservation.
+No insecure TLS option or production client trust override was introduced.
+
+The isolated harness initially needed two test-only repairs: retaining the Nix
+string dependency context when realizing the generated configuration, and
+isolating Nginx's default log paths and IPv6 wildcard listener spelling. Those
+repairs did not change the application module. The final reproducible harness is
+in `nix/tests/isolated-proxy.nix` and `nix/tests/isolated-proxy.sh`. Its test
+processes and SSH tunnel were stopped after validation; a final socket check
+found none of the three high test listeners, and the original game service was
+still active. This is package/proxy/gameplay runtime evidence, beyond evaluation,
+but it does not verify the production systemd unit or public ACME lifecycle.
+
+The new bounded `run_websocket_reconnect.py` scenario also passed through the
+actual dedicated match and registration path. An owner and passive buddy finish
+two initial peeks each. The owner disconnects, attempts the same display name
+without a credential and then with a wrong token, and receives no snapshot in
+either attempt. Its retained valid token then binds a new transport ID to the
+original seat before grace expires, preserving resources and keeping all hidden
+hand/deck identities unknown. The main WebSocket smoke runner includes this test.
+The final local two/four-client and reconnect runs all exited successfully.
+
+[CI run 47577463673](https://github.com/DinVin24/dutch/actions/runs/47577463673)
+completed successfully for both test and build jobs: the authorized Linux
+experimental QA and focused checks passed, and Windows, Web and Android exports
+were produced. This is export/build evidence, not interactive play on all three
+platforms. The subsequent validation/test commit is checked by PR CI again.
+
+Public DNS, a real operator-owned domain/contact, certificate issuance and
+observed renewal remain required before production WSS activation. Manual
+native/browser/Android visual play and client publishing remain separate gates.
+No GitHub issue was closed, PR merged, production service activated or domain
+invented by this change.
+
+### Final Validator review of the validation follow-up
+
+The Validator read the follow-up diff adding the actual reconnect client/runner,
+its invocation from the two/four-client smoke runner, the isolated NixOS proxy
+harness and instructions, and exclusion of the renderer-only test from minimal
+server staging. The reconnect scenario uses real authority registration and
+match snapshots, rejects disclosure during its negative probes, and checks a
+new transport peer recovers the original seat/resources with unknown hand/deck
+identities. The isolated harness builds the package and generated proxy
+configuration, uses loopback test ports and verified temporary certificate trust,
+and cleans up its own processes without activating a system generation. The
+record distinguishes these runtime checks from production ACME and visual play.
+No additional actionable blocker was found in this bounded read-only review.
+The integration agent's final runs passed.
+[CI run 47578808717](https://github.com/DinVin24/dutch/actions/runs/47578808717)
+then passed both Linux tests and Windows/Web/Android builds for validation commit
+003ae26, including the live reconnect scenario. Latest documentation-head checks
+remain visible on PR #78. No further commands or runtime tests were executed by
+the Validator for this final review.
+
+## Multi-room codes & lobby layout repair — 2026-12-06
+
+Executed on branch `codex/restore-room-codes` (branched from `codex/secure-websocket-multiplayer` at `50e99a8`).
+
+### Reproduced lobby regression
+
+Running two live `lobby.tscn` instances against a staged local server on `ws://127.0.0.1:19091` reproduced the reported vertical text defect before any UI fix:
+- `RoomCodeLabel` inside `HBoxRoomCode` had `autowrap_mode = TextServer.AUTOWRAP_WORD_SMART` (3) without `size_flags_horizontal = SIZE_EXPAND_FILL` (stuck at `1`).
+- `HBoxContainer` squeezed `RoomCodeLabel` to `S: (1.0, 865.0)`, wrapping `"Server: ws://127.0.0.1:19091"` across 28 vertical single-character lines and pushing `LeftMargin` to `1332px` height outside the `1280x720` viewport.
+- Additionally, `LeftMargin` retained `offset_right = 520.0` alongside `anchor_right`, causing horizontal width overflow (`1134.4px` at `1280x720`).
+
+### Implemented architecture and repairs
+
+- **Multi-room authoritative server (`server/room_session.gd`, `server/dedicated_server.gd`, `network_manager.gd`, `game_manager.gd`)**:
+  - One headless Godot process hosts up to `DUTCH_MAX_ROOMS` (default 32) isolated `ServerRoomSession` instances simultaneously, each with a random 6-character code (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, `Crypto.generate_random_bytes`), independent lifecycle (`WAITING`, `COUNTDOWN`, `MATCH`, `STOPPING`), independent `GameManager`/`DeckManager`/`AbilityManager` state, and automatic cleanup of empty rooms without terminating the server process.
+  - Incoming RPCs (`request_action`, `request_player_emote`, `vote_play_again`) route strictly by `peer_to_room[sender_id]`. Outbound RPCs (`sync_roster`, `sync_match_settings`, `sync_room_joined`, `start_match`, `update_play_again_status`, `receive_reconnect_token`, `sync_match_state`, `acknowledge_private_peek`, `broadcast_player_emote`) target only peers in that room via `rpc_id` (eliminating global `.rpc()` broadcasts).
+  - Clear `registration_rejected` error messages are sent before closing invalid/full/started/duplicate-name join attempts.
+  - Reconnect tokens are scoped to `(server_endpoint, room_code, match_generation, seat)` and omitted/rejected across different rooms or endpoints.
+  - Client `NetworkManager` loads `res://server/room_session.gd` dynamically only when `dedicated_server` is true so `export_presets.cfg` (`exclude_filter="server/*,..."`) continues exporting Windows/Web/Android clients cleanly.
+- **Lobby UI & configured endpoint (`lobby.tscn`, `lobby.gd`, `settings_manager.gd`)**:
+  - Separated room code (`CREATE_ROOM`, `JOIN_ROOM`, `CodeEdit`, `RoomCodeLabel`, `COPY_CODE`) from server endpoint (`ServerEdit` defaulting to `SettingsManager.DEFAULT_SERVER_URL = "wss://maestriisigma.ro"`, `ServerStatusLabel`).
+  - Fixed `LeftMargin` offsets/margins, gave `RoomCodeLabel`, `ServerStatusLabel`, `StartHintLabel`, and `StatusLabel` `SIZE_EXPAND_FILL` + smart word wrap, and detected narrow/portrait windows accurately under `canvas_items + expand`.
+
+### Verification performed (macOS local Godot 4.6.1)
+
+| Check | Result & evidence |
+| --- | --- |
+| Live lobby UI (normal `1280x720` & narrow `640x720`) | Two real `lobby.tscn` instances created a room (`2W28DL`), joined by code, verified 1-line `Room Code: 2W28DL` + `COPY_CODE`, 1-line `Server: ws://127.0.0.1:19092 (Connected)`, wrapped hint/error labels, clipboard copy (`N9C863`), and `"Room 'ZZZZZZ' was not found."` UI error display. |
+| Focused recipient privacy (`verify_private_views.tscn`) | PASS (exit 0). |
+| Focused multi-room & token checks (`verify_reconnect_tokens.tscn`) | PASS (exit 0): room creation, room-scoped token RPC, cross-room token rejection, unknown-room error, and empty-room cleanup. |
+| Real Card3D material check (`verify_unknown_render.tscn`) | PASS (exit 0). |
+| Settings persistence (`test_multiplayer_polish_smoke.gd`) | PASS (exit 0): default `wss://maestriisigma.ro`, case-preserving URL round-trip, room code round-trip. |
+| Real 2- and 4-client WebSocket smoke (`run_websocket_smoke.py`) | PASS (exit 0): both counts create a room, join by room code, verify private views, reject forged/invalid actions, complete turn cycles, and conserve 52 cards. |
+| Real reconnect smoke (`run_websocket_reconnect.py`) | PASS (exit 0): create/join by code, reject name-only and wrong-token attempts, recover seat/resources via valid token. |
+| Real multi-room isolation & errors (`run_multiroom_isolation.py`) | PASS (exit 0): concurrent Room A & Room B on one server, distinct codes, isolated rosters/states/emotes, unknown-code / active-match / bogus-token / full-room (4/4) error rejections, Room A game-over + rematch rotating tokens without affecting Room B, and Room A cleanup while Room B completes a turn. |
+| Gameplay regressions (`verify_turn_pacing.gd`, `verify_hand_layout_after_beer.gd`) | PASS (exit 0; 5/5 layout assertions passed). |
+
+### Remaining limits and operator gates
+
+- **Experimental Linux QA (`run_experimental_qa.sh`)**: Not executed locally because this workstation is macOS (script enforces Linux) and `AGENTS.md` requires explicit Lead opt-in per pipeline run; the prior opt-in was granted for the preceding migration (`codex/secure-websocket-multiplayer` / PR #78). GitHub Actions `qa-pipeline.yml` runs it automatically on Linux once authorized/triggered on PR targeting `develop`.
+- **Nix build & VPS runtime**: `nix/stage-source.py` and `nix/package.nix` were updated to include `server/room_session.gd`; Nix build/evaluation (`nix-build`, `nix-instantiate`) and live `wss://maestriisigma.ro` tests were not re-run on macOS (no Nix CLI / no production activation from this handoff).
+- **Coordinated rebuild required**: Both the NixOS server (`wss://maestriisigma.ro`) and all distributed clients (Windows/Web/Android) must be rebuilt and redeployed together because protocol v2 now exchanges `mode`/`room_code` and `sync_room_joined`/`registration_rejected` RPCs.
+- **Jira sync**: Jira was not connected in this local environment; update Jira tickets (`KAN-157`, `KAN-158`, `KAN-56`, and room-code follow-up) on review/handoff while leaving `KAN-180` in backlog.

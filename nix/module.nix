@@ -4,16 +4,26 @@ let
 in
 {
   options.services.dutch-server = {
-    enable = lib.mkEnableOption "the authoritative Dutch WebRTC server";
+    enable = lib.mkEnableOption "the authoritative Dutch WebSocket server";
     package = lib.mkOption {
       type = lib.types.package;
       default = pkgs.callPackage ./package.nix { };
       description = "Dutch server package with its imported Godot resources.";
     };
-    signalingUrl = lib.mkOption {
+    domain = lib.mkOption {
       type = lib.types.str;
-      default = "wss://dutch-signaling.onrender.com";
-      description = "Signaling endpoint; existing game builds require the Render endpoint.";
+      default = "";
+      description = "Public DNS hostname owned by the operator, without a scheme, port or path.";
+    };
+    acmeEmail = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = "Operator contact email for automatic ACME certificate issuance and renewal.";
+    };
+    port = lib.mkOption {
+      type = lib.types.port;
+      default = 9080;
+      description = "Private WebSocket port. Godot binds only to 127.0.0.1; Nginx forwards to it.";
     };
     minPlayers = lib.mkOption {
       type = lib.types.ints.between 2 4;
@@ -28,32 +38,66 @@ in
     openFirewall = lib.mkOption {
       type = lib.types.bool;
       default = true;
-      description = ''
-        Allow UDP 1024-65535 for the bundled WebRTC extension's dynamically
-        allocated ICE sockets. This extension cannot restrict its port range.
-        No inbound TCP game or signaling listener is required.
-      '';
+      description = "Open TCP 80/443 for ACME HTTP challenges and secure WebSockets.";
     };
   };
 
   config = lib.mkIf cfg.enable {
-    assertions = [ {
-      assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
-      message = "Dutch currently packages the existing x86_64-linux WebRTC extension and engine.";
-    } ];
-
-    networking.firewall.allowedUDPPortRanges = lib.mkIf cfg.openFirewall [
-      { from = 1024; to = 65535; }
+    assertions = [
+      {
+        assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
+        message = "Dutch currently packages the x86_64-linux Godot engine.";
+      }
+      {
+        assertion = cfg.domain != "" && builtins.match "[A-Za-z0-9][A-Za-z0-9.-]*" cfg.domain != null;
+        message = "Set services.dutch-server.domain to your public DNS hostname before activation.";
+      }
+      {
+        assertion = builtins.match "[^[:space:]@]+@[^[:space:]@]+" cfg.acmeEmail != null;
+        message = "Set services.dutch-server.acmeEmail to the operator's contact email.";
+      }
+      {
+        assertion = cfg.port != 80 && cfg.port != 443;
+        message = "The private Godot port must differ from Nginx's public HTTP/HTTPS ports.";
+      }
     ];
 
+    networking.firewall.allowedTCPPorts = lib.mkIf cfg.openFirewall [ 80 443 ];
+
+    # NixOS manages certificate issuance, renewal timers and Nginx reloads.
+    security.acme = {
+      acceptTerms = true;
+      defaults.email = cfg.acmeEmail;
+    };
+    services.nginx = {
+      enable = true;
+      recommendedProxySettings = true;
+      recommendedTlsSettings = true;
+      virtualHosts = lib.mkIf (cfg.domain != "") {
+        "${cfg.domain}" = {
+          forceSSL = true;
+          enableACME = true;
+          locations."/" = {
+            proxyPass = "http://127.0.0.1:${toString cfg.port}";
+            proxyWebsockets = true;
+            extraConfig = ''
+              proxy_read_timeout 3600s;
+              proxy_send_timeout 3600s;
+              proxy_buffering off;
+            '';
+          };
+        };
+      };
+    };
+
     systemd.services.dutch-server = {
-      description = "Dutch authoritative WebRTC game server";
+      description = "Dutch authoritative WebSocket game server";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
       startLimitIntervalSec = 0;
       environment = {
-        DUTCH_SIGNALING_URL = cfg.signalingUrl;
+        DUTCH_PORT = toString cfg.port;
         DUTCH_MIN_PLAYERS = toString cfg.minPlayers;
         DUTCH_START_DELAY = toString cfg.startDelay;
         HOME = "/var/lib/dutch-server";
