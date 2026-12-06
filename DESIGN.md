@@ -72,22 +72,25 @@ stateDiagram-v2
 The dedicated server is seatless peer 1. Native, web and Android clients send
 requests through WSS to Nginx, which forwards to Godot on loopback. Godot retains
 the complete deck and every hidden identity. No shuffle seed is sent to clients.
-One process handles one match; no signaling service or player hosting remains.
+One server process hosts multiple isolated rooms concurrently (`ServerRoomSession`),
+each with its own 6-character room code and `GameManager` authority; no signaling
+service or player hosting remains.
 
 ```mermaid
 sequenceDiagram
     participant Client as Player client
     participant TLS as Nginx TLS proxy
     participant Net as Server NetworkManager
-    participant GM as Server GameManager
-    Client->>TLS: WSS connection / registration
+    participant Room as ServerRoomSession
+    participant GM as Room GameManager
+    Client->>TLS: WSS connection + create/join room_code
     TLS->>Net: loopback WebSocket
-    Net->>Net: validate transport identity and reconnect token
-    Net->>GM: trusted peer-to-seat mapping
-    Client->>GM: request_action(action, typed arguments)
+    Net->>Room: lookup/create room & validate capacity/token
+    Room->>GM: trusted peer-to-seat mapping
+    Client->>GM: request_action(action, typed arguments) via room route
     GM->>GM: validate seat, phase, turn, ownership and peek quota
     GM->>GM: apply strict match FSM rules
-    loop each registered recipient
+    loop each registered recipient in that room only
         GM-->>Client: recipient snapshot (backs, deck_count, public data, allowed reveals)
     end
     opt authorized initial or Queen peek
@@ -105,9 +108,12 @@ but receive no stable card ID that could trace a hidden shuffle.
 
 A dropped peer loses its seat mapping while the server holds that seat for 15
 seconds. Registration may recover it only with its private cryptographically
-random token and a live grace deadline; names are labels. Tokens never enter
-rosters or snapshots, expire after grace, and rotate for each new match. A client
-keeps its token in memory for the same endpoint; closing it loses the credential.
+random token, the matching room code, and a live grace deadline; names are labels.
+Knowing a room code allows joining a waiting room before the match starts, but never
+replaces a reconnect token during an active match. Tokens never enter rosters or
+snapshots, expire after grace, and rotate for each new match. A client keeps its
+token in memory for the same `(server_endpoint, room_code)` pair; closing it or
+joining a different room forgets the credential.
 Reconnect reuses existing peek quotas. Expired seats are eliminated and initial
 peek quorum is reevaluated. Rematches require votes from every connected eligible
 human and at least the configured minimum; the server alone initializes/shuffles
@@ -278,34 +284,26 @@ flowchart TB
         direction TB
         S1["Title"]
         S2["Name row<br/>label + name input"]
-        S3["Connection row<br/>room code input + Host button + Join button"]
-        S4["Status / error label"]
+        S3["Connection row<br/>CREATE_ROOM // room code input + JOIN_ROOM"]
+        S3b["Server row<br/>SERVER + configurable endpoint (default wss://maestriisigma.ro)"]
+        S4["Stats + wrapped status/error label"]
         S5["Back button"]
-        S1 --> S2 --> S3 --> S4 --> S5
+        S1 --> S2 --> S3 --> S3b --> S4 --> S5
     end
 
     subgraph ActivePanel["ActiveLobbyPanel wireframe"]
         direction TB
-        A1["Header row<br/>room code label + host IP or 'Connected to Host' + copy button"]
-        A2["Body row"]
-        A3["Start hint"]
-        A4["Start match button"]
+        A1["Header row<br/>Room Code label (expanded) + COPY_CODE button"]
+        A1b["Server status row<br/>wrapped Server URL + connection state"]
+        A2["Connected players list"]
+        A3["Wrapped start hint with shareable room code"]
         A5["Back button"]
-        A1 --> A2 --> A3 --> A4 --> A5
-
-        subgraph BodyRow["Body row split"]
-            direction LR
-            B1["Players list"]
-            B2["Settings pane<br/>abilities toggle<br/>fill bots toggle<br/>beer count<br/>card visibility"]
-        end
+        A1 --> A1b --> A2 --> A3 --> A5
     end
 
     SetupState --> SetupPanel
     ActiveState --> ActivePanel
-    S3 -. host flow .-> A1
-    S3 -. join flow .-> A1
-    B2 -. host mode: editable .-> A4
-    B2 -. client mode: read-only .-> B1
+    S3 -. create/join room .-> A1
 ```
 
 ### In-Match HUD And 3D Board

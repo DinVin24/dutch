@@ -160,12 +160,8 @@ godot4 --headless --path /tmp/dutch-server-test --editor --import --quit
 godot4 --headless --path /tmp/dutch-server-test
 ```
 
-În două instanțe ale jocului, introdu un nume și adresa `ws://127.0.0.1:9080`, apoi
-apasă Join. Serverul începe automat după minimum doi oameni (maximum patru).
-`ws://` este permis numai pentru adrese loopback literale. Pentru internet, operatorul
-furnizează o adresă `wss://` cu certificat valid. Nu mai există găzduire din client sau
-coduri de cameră. Exporturile Windows/Web/Android trebuie reconstruite împreună cu
-serverul; build-urile vechi nu sunt compatibile.
+În două instanțe ale jocului, introdu un nume (adresa implicită este `wss://maestriisigma.ro`, sau `ws://127.0.0.1:9080` pentru testare locală). Primul jucător apasă `CREATE_ROOM` pentru a obține un cod unic de cameră (6 caractere), iar prietenii introduc codul și apasă `JOIN_ROOM`. Serverul începe automat după minimum doi oameni (maximum patru per cameră) și poate găzdui simultan mai multe camere izolate în același proces.
+`ws://` este permis numai pentru adrese loopback literale. Pentru internet, clientul folosește `wss://` cu certificat valid. Nu mai există găzduire peer-to-peer din client sau semnalizare Render/WebRTC. Exporturile Windows/Web/Android și serverul trebuie reconstruite împreună pentru acest protocol; build-urile vechi nu sunt compatibile.
 
 Teste dedicate, separate de pipeline-ul experimental Linux:
 
@@ -191,19 +187,18 @@ python3 server/tests/run_websocket_smoke.py --godot /path/to/godot4 --project /t
 
 ## 🖥️ Server autoritativ NixOS
 
-Un singur proces Godot headless controlează regulile și toate informațiile ascunse,
-fără să ocupe un loc de jucător. Nginx primește conexiuni WSS cu TLS și le transmite
-către Godot pe `127.0.0.1:9080`. NixOS gestionează certificatul și reînnoirea ACME.
-Porturile publice sunt 80/443; accesul SSH și politica existentă a gazdei se păstrează.
+Un singur proces Godot headless gestionează mai multe camere izolate simultan (`ServerRoomSession` + instanțe dedicate `GameManager`), controlând regulile și toate informațiile ascunse fără să ocupe un loc de jucător. Nginx primește conexiuni WSS cu TLS și le transmite către Godot pe `127.0.0.1:9080`. NixOS gestionează certificatul și reînnoirea ACME. Porturile publice sunt 80/443; accesul SSH și politica existentă a gazdei se păstrează.
 
 Clienții primesc cărți necunoscute și numărul cărților din pachet, discard public,
 cartea trasă doar pentru jucătorul curent și peek-uri aprobate de server (două inițiale,
 un singur obiectiv pentru Damă). La final, mâinile și scorurile devin publice.
 TLS protejează transportul; confidențialitatea provine și din faptul că serverul nu
-trimite identitățile ascunse. Reconectarea folosește un token secret aleator, păstrat
-numai în memoria clientului pentru aceeași adresă, valid în intervalul de grație de
-15 secunde. Numele afișat nu dovedește proprietatea unui loc. Tokenurile se schimbă
-la fiecare meci; închiderea aplicației sau repornirea serverului le invalidează.
+trimite identitățile ascunse și izolează starea și mesajele fiecărei camere.
+Cunoașterea codului de cameră permite intrarea într-o cameră în așteptare (până la 4 locuri),
+dar după începerea meciului reconectarea necesită tokenul secret aleator legat de adresa serverului,
+codul camerei, generația meciului și locul respectiv, în intervalul de grație de 15 secunde.
+Numele afișat nu dovedește proprietatea unui loc. Tokenurile se schimbă la fiecare meci;
+închiderea aplicației sau repornirea serverului le invalidează.
 
 Pașii pentru domeniu/DNS, configurarea Nginx și migrarea sunt în
 [nix/DEPLOYMENT.md](nix/DEPLOYMENT.md); explicațiile de mentenanță sunt în

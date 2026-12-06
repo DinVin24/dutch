@@ -34,9 +34,11 @@ the evaluation-only `example.invalid` configuration to production. Keep private
 host configuration outside the repository and outside `/srv/dutch`.
 
 Rebuild native, web and Android clients from the same protocol revision as the
-server. Players will choose Join and enter `wss://` followed by your hostname.
-Old room codes, Render signaling clients and player-hosted sessions do not work
-with this protocol. The new server does not silently fall back to WebRTC.
+server. Players use `CREATE_ROOM` / `JOIN_ROOM` with 6-character server room codes
+against the configured `wss://` endpoint (pre-filled as `wss://maestriisigma.ro` or
+changed to your hostname in the lobby `SERVER` field). Legacy Render/WebRTC clients
+and player-hosted sessions do not work with this protocol. The new server does not
+silently fall back to WebRTC.
 
 ## Build and activate
 

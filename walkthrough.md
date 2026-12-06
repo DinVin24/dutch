@@ -412,3 +412,47 @@ then passed both Linux tests and Windows/Web/Android builds for validation commi
 003ae26, including the live reconnect scenario. Latest documentation-head checks
 remain visible on PR #78. No further commands or runtime tests were executed by
 the Validator for this final review.
+
+## Multi-room codes & lobby layout repair — 2026-12-06
+
+Executed on branch `codex/restore-room-codes` (branched from `codex/secure-websocket-multiplayer` at `50e99a8`).
+
+### Reproduced lobby regression
+
+Running two live `lobby.tscn` instances against a staged local server on `ws://127.0.0.1:19091` reproduced the reported vertical text defect before any UI fix:
+- `RoomCodeLabel` inside `HBoxRoomCode` had `autowrap_mode = TextServer.AUTOWRAP_WORD_SMART` (3) without `size_flags_horizontal = SIZE_EXPAND_FILL` (stuck at `1`).
+- `HBoxContainer` squeezed `RoomCodeLabel` to `S: (1.0, 865.0)`, wrapping `"Server: ws://127.0.0.1:19091"` across 28 vertical single-character lines and pushing `LeftMargin` to `1332px` height outside the `1280x720` viewport.
+- Additionally, `LeftMargin` retained `offset_right = 520.0` alongside `anchor_right`, causing horizontal width overflow (`1134.4px` at `1280x720`).
+
+### Implemented architecture and repairs
+
+- **Multi-room authoritative server (`server/room_session.gd`, `server/dedicated_server.gd`, `network_manager.gd`, `game_manager.gd`)**:
+  - One headless Godot process hosts up to `DUTCH_MAX_ROOMS` (default 32) isolated `ServerRoomSession` instances simultaneously, each with a random 6-character code (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, `Crypto.generate_random_bytes`), independent lifecycle (`WAITING`, `COUNTDOWN`, `MATCH`, `STOPPING`), independent `GameManager`/`DeckManager`/`AbilityManager` state, and automatic cleanup of empty rooms without terminating the server process.
+  - Incoming RPCs (`request_action`, `request_player_emote`, `vote_play_again`) route strictly by `peer_to_room[sender_id]`. Outbound RPCs (`sync_roster`, `sync_match_settings`, `sync_room_joined`, `start_match`, `update_play_again_status`, `receive_reconnect_token`, `sync_match_state`, `acknowledge_private_peek`, `broadcast_player_emote`) target only peers in that room via `rpc_id` (eliminating global `.rpc()` broadcasts).
+  - Clear `registration_rejected` error messages are sent before closing invalid/full/started/duplicate-name join attempts.
+  - Reconnect tokens are scoped to `(server_endpoint, room_code, match_generation, seat)` and omitted/rejected across different rooms or endpoints.
+  - Client `NetworkManager` loads `res://server/room_session.gd` dynamically only when `dedicated_server` is true so `export_presets.cfg` (`exclude_filter="server/*,..."`) continues exporting Windows/Web/Android clients cleanly.
+- **Lobby UI & configured endpoint (`lobby.tscn`, `lobby.gd`, `settings_manager.gd`)**:
+  - Separated room code (`CREATE_ROOM`, `JOIN_ROOM`, `CodeEdit`, `RoomCodeLabel`, `COPY_CODE`) from server endpoint (`ServerEdit` defaulting to `SettingsManager.DEFAULT_SERVER_URL = "wss://maestriisigma.ro"`, `ServerStatusLabel`).
+  - Fixed `LeftMargin` offsets/margins, gave `RoomCodeLabel`, `ServerStatusLabel`, `StartHintLabel`, and `StatusLabel` `SIZE_EXPAND_FILL` + smart word wrap, and detected narrow/portrait windows accurately under `canvas_items + expand`.
+
+### Verification performed (macOS local Godot 4.6.1)
+
+| Check | Result & evidence |
+| --- | --- |
+| Live lobby UI (normal `1280x720` & narrow `640x720`) | Two real `lobby.tscn` instances created a room (`2W28DL`), joined by code, verified 1-line `Room Code: 2W28DL` + `COPY_CODE`, 1-line `Server: ws://127.0.0.1:19092 (Connected)`, wrapped hint/error labels, clipboard copy (`N9C863`), and `"Room 'ZZZZZZ' was not found."` UI error display. |
+| Focused recipient privacy (`verify_private_views.tscn`) | PASS (exit 0). |
+| Focused multi-room & token checks (`verify_reconnect_tokens.tscn`) | PASS (exit 0): room creation, room-scoped token RPC, cross-room token rejection, unknown-room error, and empty-room cleanup. |
+| Real Card3D material check (`verify_unknown_render.tscn`) | PASS (exit 0). |
+| Settings persistence (`test_multiplayer_polish_smoke.gd`) | PASS (exit 0): default `wss://maestriisigma.ro`, case-preserving URL round-trip, room code round-trip. |
+| Real 2- and 4-client WebSocket smoke (`run_websocket_smoke.py`) | PASS (exit 0): both counts create a room, join by room code, verify private views, reject forged/invalid actions, complete turn cycles, and conserve 52 cards. |
+| Real reconnect smoke (`run_websocket_reconnect.py`) | PASS (exit 0): create/join by code, reject name-only and wrong-token attempts, recover seat/resources via valid token. |
+| Real multi-room isolation & errors (`run_multiroom_isolation.py`) | PASS (exit 0): concurrent Room A & Room B on one server, distinct codes, isolated rosters/states/emotes, unknown-code / active-match / bogus-token / full-room (4/4) error rejections, Room A game-over + rematch rotating tokens without affecting Room B, and Room A cleanup while Room B completes a turn. |
+| Gameplay regressions (`verify_turn_pacing.gd`, `verify_hand_layout_after_beer.gd`) | PASS (exit 0; 5/5 layout assertions passed). |
+
+### Remaining limits and operator gates
+
+- **Experimental Linux QA (`run_experimental_qa.sh`)**: Not executed locally because this workstation is macOS (script enforces Linux) and `AGENTS.md` requires explicit Lead opt-in per pipeline run; the prior opt-in was granted for the preceding migration (`codex/secure-websocket-multiplayer` / PR #78). GitHub Actions `qa-pipeline.yml` runs it automatically on Linux once authorized/triggered on PR targeting `develop`.
+- **Nix build & VPS runtime**: `nix/stage-source.py` and `nix/package.nix` were updated to include `server/room_session.gd`; Nix build/evaluation (`nix-build`, `nix-instantiate`) and live `wss://maestriisigma.ro` tests were not re-run on macOS (no Nix CLI / no production activation from this handoff).
+- **Coordinated rebuild required**: Both the NixOS server (`wss://maestriisigma.ro`) and all distributed clients (Windows/Web/Android) must be rebuilt and redeployed together because protocol v2 now exchanges `mode`/`room_code` and `sync_room_joined`/`registration_rejected` RPCs.
+- **Jira sync**: Jira was not connected in this local environment; update Jira tickets (`KAN-157`, `KAN-158`, `KAN-56`, and room-code follow-up) on review/handoff while leaving `KAN-180` in backlog.

@@ -1,49 +1,68 @@
-# Implementation Plan: Secure Dedicated WebSocket Multiplayer
+# Implementation Plan: Multi-Room WebSocket Codes & Lobby Layout Repair
 
-## Scope and workflow
+## Scope and context
 
-Planner: replace Render-signaled WebRTC with one authoritative headless Godot server on one NixOS VPS. Use built-in WebSocketMultiplayerPeer with Nginx providing TLS and automatic certificate renewal. Keep the implementation small enough for an undergraduate to explain: no containers, accounts, custom encryption, extra hosting platform, or replacement gameplay architecture.
+Follow-up on PR #78 (`codex/secure-websocket-multiplayer`), branched to `codex/restore-room-codes`.
+Open GitHub issues were checked (`gh issue list --state open`): none.
+Jira task `KAN-180` (audio/server-dependency refactor) stays in backlog and out of scope.
+Jira integration is not connected in this local environment; Jira status notes are recorded in `task.md` and `walkthrough.md` for manual sync or post-handoff update.
 
-Baseline: develop at 7ba2dca, including merged PRs #76 and #77. Branch: codex/secure-websocket-multiplayer. Open GitHub issues were checked; none were returned. KAN-157 (snapshot privacy), KAN-158 (reconnect ownership), and KAN-56 (hosting/guides) are assigned to the authenticated user and active. The board lacks Planning/Execution columns; use In Progress with phase evidence, then Validation/In Review. Do not mark accepted/integrated Done or close GitHub issues without Lead approval.
+### Existing server finding
 
-Implementation and a reviewable PR are authorized. Production activation is separate. Domain/DNS/certificate configuration requires operator-provided values; do not invent a domain or claim deployment. Preserve SSH, host policy, private configuration and Git identity. Historical deployment evidence applies to the former WebRTC service, not this new protocol. The Executor owns task.md; the Validator owns walkthrough.md and provides exact reproduction steps for defects.
+The `codex/secure-websocket-multiplayer` server (`server/dedicated_server.gd`, `network_manager.gd`, `game_manager.gd`) supports **only one match per Godot process**:
+- `GameManager` and `NetworkManager` hold single global match state (`players`, `players_info`, `deck_manager`, `peer_to_idx`, `_seat_tokens`, `_match_generation`).
+- `server/dedicated_server.gd` runs one `Lifecycle` state machine and quits the process (`get_tree().quit(0)`) when a finished match drops below `minimum_players`.
 
-## Authoritative game rules
+### Multi-room design (Single VPS process, isolated rooms)
 
-The README remains authoritative: four face-down cards per player, exactly two permitted initial peeks of the player's own hand, Ace=1 through King=13 with King of Diamonds=0. Draws, replacement/discard, matching-rank Jump-In, Queen peek, blind Jack swap, Dutch final turns, economy, elimination and hammers keep their current rules. Preserve the strict match FSM and server-side phase, turn and ownership validation. Normal multiplayer must not enable an all-cards-visible debug mode accidentally.
+Keep one headless Godot 4.6.1 process on `127.0.0.1:9080` behind NixOS Nginx TLS (`wss://maestriisigma.ro` in production, `ws://127.0.0.1:<port>` for local development), preserving recipient-specific card privacy, server-validated draws/peeks, cryptographic reconnect tokens, and strict FSM.
 
-## Implementation contract
+1. **Room representation (`server/room_session.gd`)**:
+   - `ServerRoomSession` is an isolated `Node` child managed by `server/dedicated_server.gd`.
+   - Each room owns: `room_code`, `lifecycle` (`WAITING`, `COUNTDOWN`, `MATCH`, `STOPPING`), `players` roster, `match_settings`, `play_again_votes`, `_match_generation`, `_seat_tokens`, and its own `GameManager` instance (`is_room_instance = true`) with independent `DeckManager`, `AbilityManager`, hands, peeks, grace deadlines, and sync sequence.
+2. **Room creation & code generation**:
+   - Client connects to the configured server endpoint and sends `_register_player` with `mode = "create"`.
+   - Server checks `rooms.size() < max_rooms` (`DUTCH_MAX_ROOMS`, default 32), generates a collision-free 6-character code from unambiguous uppercase alphabet `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` using `Crypto.generate_random_bytes`, creates the room in `WAITING`, adds the peer, and sends `room_joined(room_code)` + `sync_match_settings` + `sync_roster`.
+3. **Room lookup, joining & capacity**:
+   - Client connects with `mode = "join"` and normalized `room_code` (`^[A-Z0-9]{4,12}$`).
+   - Server looks up `rooms[room_code]`.
+   - Clear error reasons are delivered via `registration_rejected(reason)` before the server closes the peer after a short flush window (150ms):
+     - Invalid/missing code format
+     - Unknown room code
+     - Room is `STOPPING`
+     - Room is `MATCH` without a valid room-scoped reconnect token (or invalid/expired token)
+     - Room is full (`players.size() >= maximum_players`, max 4)
+     - Duplicate display name in the target waiting room
+4. **Access & reconnect scoping**:
+   - Knowing a room code is sufficient to join a **waiting/countdown** room (up to 4 seats, unique display name). It is **not** sufficient to enter an active `MATCH`.
+   - Reconnecting to an active `MATCH` requires the 32-byte cryptographic bearer token delivered privately for `(server_url, room_code, match_generation, seat)` within the 15-second disconnect grace window.
+   - Client `NetworkManager` binds `_reconnect_token` to both `_token_endpoint` and `_token_room_code` and omits/clears it when creating a room or joining a different room or endpoint.
+5. **Room lifecycle & isolation**:
+   - Empty rooms in `WAITING`, `COUNTDOWN`, `GAME_OVER`, or `MATCH` with no pending disconnect grace are destroyed immediately without exiting the server process.
+   - `NetworkManager` and `GameManager` autoloads route incoming peer RPCs (`request_action`, `request_player_emote`, `vote_play_again`) strictly through `peer_to_room[sender_id]`.
+   - All outbound RPCs (`sync_roster`, `sync_match_settings`, `start_match`, `update_play_again_status`, `receive_reconnect_token`, `sync_match_state`, `acknowledge_private_peek`, `broadcast_player_emote`) are sent per-peer via `rpc_id` to members of that room only; no global `.rpc()` broadcasts remain.
 
-1. Replace networking with dedicated-only WebSocket client/server operation. Peer 1 remains the seatless authority, with two to four human seats and the existing start countdown. Godot listens on loopback; clients join an explicitly configured wss:// endpoint. Plain ws:// is allowed only for explicit loopback development/testing. Preserve native, web and Android export support. Explain that player-hosting and former room-code signaling are replaced by the dedicated endpoint. Remove active Render, SDP/ICE, STUN/TURN and native WebRTC extension dependencies; no insecure compatibility fallback.
-2. Retain the full deck, hidden identities and shuffle seed only on the server. Build snapshots for each authenticated recipient seat: hidden hand slots are empty dictionaries, the deck is deck_count, public discard/FSM/roster/economy data remain public, and active authorized reveals are recipient-specific. Even the player's own face-down cards start unknown. Send the pending draw only to its current owner. Do not leak identities through startup, ability events, reconnects, debug RPCs or alternative sync paths. Final game-over hands and scores may be revealed publicly.
-3. Represent unknown cards explicitly and render backs without inventing Ace identities. Match client hand visuals by slot so identical unknown placeholders cannot be confused. Route initial/Queen peeks through request_peek; the server validates actual sender, phase, ownership, indices and quota, then synchronizes the recipient view and sends private_peek_ready before the UI flips the card. Grant at most two distinct own initial slots until initial_done, and one Queen target until completion. Accept initial_done only after exactly two unique own slots have been revealed, as the README requires. Repeated permitted initial peeks cannot expose a third identity. Snapshots carry only an active authorized reveal; completing the phase removes it. Jack swaps remain blind. Clear stale authorizations on replacement, shuffle, Perfect Match/reset and phase completion. Reconnect cannot grant additional initial or Queen peeks.
-4. Preserve transport-sender-to-seat mapping, typed arguments, turn checks, ability ownership, match/lobby boundaries and eliminated-seat restrictions. Reject forged peer/seat IDs, client settings/start/state changes and unregistered snapshot recipients. Keep public action/ability events free of hidden card details.
-5. Replace display-name reconnect lookup with cryptographically random per-player bearer tokens from Godot's cryptographic random generator. Deliver tokens privately over TLS and bind them server-side to seat and match/session through NetworkManager's registry. Never put tokens in roster, snapshot, public event, logs or source. Accept only the disconnected seat's credential within the existing grace deadline. Reject missing, wrong, expired, previous-match and already-connected credentials. Rotate/invalidate at a documented lifecycle boundary. Names remain labels, with no name-based fallback. Document simple client storage and explicit-leave behavior.
-6. Update existing NixOS modules/package/deployment checks. Use built-in Nginx and ACME with parameterized domain/contact settings, WebSocket upgrade forwarding and suitable read timeout. Remove signalingUrl and the game-added UDP 1024-65535 opening; expose HTTP/HTTPS as needed, preserve SSH and host policy, and leave Godot's port private. Keep unprivileged systemd state and restart/resource policy. Check evaluation, resulting firewall/proxy/service settings and package staging. Distinguish evaluation/build from activation.
-7. Update README, deployment instructions, maintainer explanation and execution/validation records. Explain client/Nginx/Godot, why TLS alone cannot hide data sent to clients, token lifetime, one-server capacity/single-match behavior, endpoint configuration, coordinated client/server rebuild, and remaining manual/production checks. Old published exports cannot use the new protocol.
+## Lobby layout repair
 
-## Acceptance and verification
+Reproduced on `lobby.tscn` with two real instances connected to `ws://127.0.0.1:19091`:
+- Root cause 1: `RoomCodeLabel` inside `HBoxRoomCode` had `autowrap_mode = TextServer.AUTOWRAP_WORD_SMART` set in `lobby.gd` without `size_flags_horizontal = SIZE_EXPAND_FILL`, so `HBoxContainer` squeezed `RoomCodeLabel` to `1px` width and wrapped `"Server: ws://127.0.0.1:19091"` into 28 vertical lines (`865px` tall), pushing `LeftMargin` off-screen.
+- Root cause 2: `LeftMargin` had `offset_right = 520.0` in `lobby.tscn` while `_apply_responsive_layout()` only updated `anchor_right`, causing `LeftMargin` to overflow horizontally (`1134.4px` wide at `1280x720`).
+- Fix:
+  - Reset `LeftMargin` offsets to `0` and apply proper margins (`margin_left`, `margin_right`, `margin_top`, `margin_bottom`) in `_apply_responsive_layout()`.
+  - Separate `HBoxRoomCode` (`RoomCodeLabel` with `SIZE_EXPAND_FILL` + `CopyCodeButton` for `COPY_CODE`) from `ServerStatusLabel` (direct child of `ActiveLobbyPanel` with `SIZE_EXPAND_FILL` + `AUTOWRAP_WORD_SMART`).
+  - Ensure `StatusLabel` and `StartHintLabel` also use `SIZE_EXPAND_FILL` + `AUTOWRAP_WORD_SMART`.
+  - Pre-fill `ServerEdit` from `SettingsManager.get_server_url()` (default `wss://maestriisigma.ro`), separate from `CodeEdit` (`ROOM CODE`), with `CREATE_ROOM` and `JOIN_ROOM` actions.
 
-- [ ] Inspect actual per-recipient payloads: hidden hands including own hand lack identity, deck is a count, pending draw reaches only its owner, public discard reaches everyone, and no seed or hidden ability-event data is sent.
-- [ ] Initial peeks reveal at most two distinct own slots; opponent targets, a third slot, invalid types/bounds, and requests after initial_done are rejected. Reject initial_done before exactly two unique peeks; clear reveal caches on Perfect Match. Queen requires the active owner and valid phase/target, then cannot select another target. Jack reveals neither swapped identity. Reconnect/reset does not grant unauthorized extra identities.
-- [ ] Real loopback WebSocket clients complete registration, seat mapping, four-card deal, initial-peek acknowledgment and turn flow for two and four players where feasible. Validate out-of-turn actions, forged registration/state changes, unknown senders and unowned abilities leave state unchanged.
-- [ ] Token tests cover valid reconnect within grace, name impersonation without a token, wrong token, expired grace, duplicate live-seat attempt and previous-match token. The returning client receives its own current view only.
-- [ ] README scenario checks cover Queen, blind Jack swap, correct/incorrect Jump-In with penalty, Dutch final turns/scoring and King of Diamonds=0. Report automated and manual visual checks separately. Unknown cards render backs; authorized peeks visibly work and then hide.
-- [ ] Nix evaluation has no failed assertions; evaluated listener/proxy/firewall settings show loopback Godot, Nginx upgrade/TLS/renewal, required web ports, preserved SSH and no game-added broad UDP range. Real WSS/certificate renewal remains unverified until domain and activation are available.
-- [ ] Godot parse/import checks and relevant focused tests pass. Do not execute run_experimental_qa.sh without explicit Lead opt-in; Lead explicitly authorized this pipeline in GitHub Actions on 2026-12-06; its first PR run passed.
-- [ ] Validator checks the final diff/PR against this plan and README, records commands/outcomes in walkthrough.md, and leaves unverified visual/export/production gates explicit. Open a PR targeting develop or epic/* with a Conventional Commit and plain-text PR description. Do not merge from this request.
+## Verification plan
 
-## Assumptions and limits
-
-Trust the VPS operator. A bearer token proves possession of a session credential, not an account identity. Clients may remember legitimately revealed information, but cannot obtain unrevealed identities from network traffic. TLS terminates at Nginx and the loopback hop stays on the trusted host. One dedicated process deliberately avoids multi-room orchestration. Domain ownership, DNS, production certificate issuance/renewal, published builds and visual multi-device checks require their own observed evidence.
-
-## Validation outcome
-
-Executor commit 57b6c3a and follow-up validation changes are reviewed in PR #78
-against develop. Actual recipient/private-peek, token, renderer, saved-URL,
-two/four-client and full reconnect checks pass. Linux QA and native/Web/Android
-export CI passed on the first implementation commit. The Nix package built and
-two clients passed full gameplay through an isolated instance of the generated
-NixOS Nginx TLS configuration with certificate verification. See walkthrough.md
-for exact evidence, repaired regressions and subsequent CI state. Public ACME,
-production activation and manual multi-device visuals remain separate gates.
+- Reproduce and visually inspect the repaired lobby at normal (`1280x720`) and narrow (`640x720`) viewports with real Godot instances.
+- Focused tests:
+  - `verify_private_views.tscn` (payload privacy, peeks, scoring)
+  - `verify_reconnect_tokens.tscn` (room creation/join, room-scoped tokens, cross-room rejection, unknown/full/active-match errors)
+  - `verify_unknown_render.tscn`
+  - `test_multiplayer_polish_smoke.gd` (room code + default/saved server URL persistence)
+- Real WebSocket integration tests:
+  - `run_websocket_smoke.py` (create room -> join by code for 2 and 4 clients, full turn cycles)
+  - `run_websocket_reconnect.py` (create/join by code, name-only & wrong-token rejection, valid token recovery)
+  - Multi-room isolation & lifecycle test: two concurrent rooms (`Room A`, `Room B`) on one server process verifying isolated rosters, private card payloads, emotes, rematches, invalid-code/full-room/started-room rejections, cross-room token rejection, and clean room cleanup without killing sibling rooms.
+- Check Nix packaging (`nix/package.nix`, `nix/stage-source.py`, `nix/module.nix`) and document `run_experimental_qa.sh` status (Linux-only; prior Lead opt-in was for the preceding migration, and we are on macOS so it runs in Linux CI on PR push if authorized).

@@ -1,46 +1,15 @@
-# Secure dedicated multiplayer execution
+# Restore Room Codes & Fix Lobby Layout Execution
 
-Executor/Reviewer: codex/secure-websocket-multiplayer, based on develop 7ba2dca.
-Jira: KAN-157 (privacy), KAN-158 (secret reconnect), KAN-56 (hosting).
-Open GitHub issues checked before branching: none. Tickets assigned to the
-current authenticated Jira user; In Progress covered planning/execution because
-those separate columns do not exist. Now In Review with PR #78. Git identity unchanged.
+Branch: `codex/restore-room-codes` (from `codex/secure-websocket-multiplayer` `50e99a8`).
+Open GitHub issues checked: none (`gh issue list --state open` returned empty).
+Jira: not connected in this local session; `KAN-180` remains untouched in backlog. Sync Jira tickets on handoff/review (`KAN-157`, `KAN-158`, `KAN-56`, and room-code follow-up).
 
-- [x] Planner produced README-based implementation_plan.md.
-- [x] Replace WebRTC/Render/STUN transport with dedicated WebSocketMultiplayerPeer.
-- [x] Remove obsolete native extension and Node signaling source/dependencies.
-- [x] Add per-recipient protocol v2, explicit unknown cards, count-only deck and private draws.
-- [x] Server-validate two initial peeks and one Queen target; connect private reply to rendering.
-- [x] Preserve blind Jack, gameplay FSM and transport-sender action validation.
-- [x] Replace name-based reconnect with private cryptographic tokens bound to seat/match/grace.
-- [x] NixOS Nginx/ACME configuration, loopback listener and web-port firewall policy.
-- [x] Focused payload tests and real two/four-client WebSocket turn-cycle tests pass.
-- [x] Review and regress initial-peek elimination/expiry, unknown texture and saved URL case fixes.
-- [x] Focused token/reconnect, Nix package/proxy runtime and final validation.
-- [x] Document coordinated rebuild, single-match operation and operator activation steps.
-- [x] Conventional Commits and PR #78 to develop; implementation and validation CI passed. Latest documentation-head checks are recorded in the PR.
-- [ ] Lead acceptance/integration; no merge or GitHub issue closure authorized by this task.
-
-Lead explicitly authorized Linux experimental QA in GitHub Actions on 2026-12-06.
-The focused tests are separate from that pipeline. No production activation is
-part of this change. A real operator-owned domain/DNS/contact and observed public
-certificate issuance/renewal are required before claiming production WSS success.
-
-## Checkpoint and resume
-
-Implementation is committed in 57b6c3a, live reconnect/Nix runtime evidence in
-003ae26, and the completed validation record in 4064b1e. PR #78 targets develop
-and is ready for review, not merged. CI run 47579494861 passed test and build on
-4064b1e, including Linux QA/security/reconnect tests and Windows/Web/Android
-exports. The current HEAD may include this additional documentation checkpoint;
-use git log and the PR checks for its exact hash/status. All source is pushed.
-
-Resume with git status --short --branch and gh pr view 78. No implementation
-approval is pending. Lead review/acceptance is the next integration gate; do not
-merge, close GitHub issues or activate production merely because work resumed.
-Jira KAN-157/KAN-158/KAN-56 remain In Review. For a separately authorized rollout,
-obtain the operator's real domain, DNS and ACME contact, follow nix/DEPLOYMENT.md,
-and verify public certificate issuance/renewal plus interactive native/web/Android
-play. Rebuild/publish clients from the same protocol revision. Temporary runtime
-tests/tunnel were stopped and test listeners were absent; production was not
-activated or restarted by this work. Linux QA opt-in has already been granted.
+- [x] Inspect Git/PR #78 state, docs, lobby, network, server, game manager, settings, and Nix config.
+- [x] Reproduce the vertical `"Server ..."` lobby text regression with two real instances.
+- [x] Document multi-room server design, room-code scoping, and lobby layout plan in `implementation_plan.md`.
+- [x] Implement multi-room server (`server/room_session.gd`, `server/dedicated_server.gd`), room-scoped `NetworkManager`/`GameManager` routing, and `registration_rejected` errors.
+- [x] Restore room-code UI (`CREATE_ROOM`, `JOIN_ROOM`, `COPY_CODE`, configured `wss://maestriisigma.ro` server field) and fix responsive lobby layout.
+- [x] Update `nix/stage-source.py`, `nix/package.nix`, `README.md`, `nix/README.md`, `nix/DEPLOYMENT.md`, `DESIGN.md`, and `user_stories.md`.
+- [x] Verify multi-room isolation, unknown/full/started room errors, room-scoped reconnects, rematches, gameplay regressions, and rendered lobby at normal and narrow sizes.
+- [x] Update `walkthrough.md`, commit with Conventional Commits, and prepare reviewable PR.
+- [ ] Lead acceptance, Jira board sync, PR merge, client export rebuild/publish, and VPS server redeployment (separate operator gates).

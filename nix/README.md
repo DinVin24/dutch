@@ -8,25 +8,31 @@ STUN/TURN server, WebRTC extension, container or additional hosting platform.
 
 ## Connection and capacity
 
-Players choose Join and enter the operator's complete `wss://` endpoint. The old
-room-code and player-hosted multiplayer flow is replaced by this dedicated
-endpoint. Native, web and Android clients must all be rebuilt with the new
-protocol; old published exports cannot connect. Android still requires the
+Clients connect directly to the configured `wss://` server endpoint (defaulting to
+`wss://maestriisigma.ro` in the client lobby, with an editable server field for
+self-hosted or local `ws://127.0.0.1:9080` testing). One player chooses `CREATE_ROOM`
+to allocate a unique 6-character room code on the server, and friends enter that code
+and choose `JOIN_ROOM`. Native, web and Android clients must all be rebuilt with the
+server protocol; old published exports cannot connect. Android still requires the
 Internet export permission. Plain `ws://` is restricted to literal loopback
 addresses for local development.
 
-Peer 1 runs the rules but takes no seat. Two humans start a five-second
-countdown; up to four can join before it expires. This is deliberately one
-in-memory match per process, with three beers, normal hidden-card visibility and
-abilities enabled. There is no multi-room service or account system. Restarting
-the process ends the match and invalidates reconnect credentials.
+Peer 1 runs the authority without occupying a player seat and hosts multiple isolated
+rooms concurrently in one process (default up to 32 active rooms via `DUTCH_MAX_ROOMS`,
+each running its own `ServerRoomSession` and `GameManager` instance). Within a room,
+two humans start a five-second countdown and up to four can join before it expires.
+Knowing a room code allows joining a waiting room before the match starts; once a
+match is running, no new players can enter without that room's seat reconnect token.
+Empty rooms are cleaned up automatically without restarting the server process, while
+restarting the service ends all in-memory matches and invalidates reconnect credentials.
 
 TLS protects traffic between clients and Nginx. Hidden-card privacy comes from
 the game protocol: only the server has the full deck and hidden hands. Client
 snapshots carry card backs/counts, public discards and rule-authorized private
-reveals. Sending every card over an encrypted connection would still disclose
-those cards to that client. The local proxy hop and VPS operator are trusted.
-Reconnect credentials are private bearer secrets, not display names or accounts;
+reveals, scoped strictly per room and recipient. Sending every card over an encrypted
+connection would still disclose those cards to that client. The local proxy hop and VPS
+operator are trusted. Reconnect credentials are private bearer secrets bound to
+server endpoint, room code, match generation and seat, not display names or accounts;
 see the implementation and validation records for their tested lifetime.
 
 ## Operator configuration
