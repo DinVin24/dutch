@@ -456,3 +456,116 @@ Running two live `lobby.tscn` instances against a staged local server on `ws://1
 - **Nix build & VPS runtime**: `nix/stage-source.py` and `nix/package.nix` were updated to include `server/room_session.gd`; Nix build/evaluation (`nix-build`, `nix-instantiate`) and live `wss://maestriisigma.ro` tests were not re-run on macOS (no Nix CLI / no production activation from this handoff).
 - **Coordinated rebuild required**: Both the NixOS server (`wss://maestriisigma.ro`) and all distributed clients (Windows/Web/Android) must be rebuilt and redeployed together because protocol v2 now exchanges `mode`/`room_code` and `sync_room_joined`/`registration_rejected` RPCs.
 - **Jira sync**: Jira was not connected in this local environment; update Jira tickets (`KAN-157`, `KAN-158`, `KAN-56`, and room-code follow-up) on review/handoff while leaving `KAN-180` in backlog.
+
+## Final secure multiplayer consolidation — 2026-12-06
+
+Validator reviewed `codex/final-secure-room-multiplayer` against the final
+`implementation_plan.md`, the `origin/develop` diff, and README rules. The branch
+retains PR #78's secure transport/private recipient views and PR #79's isolated
+room sessions and Container layout repair. This section supersedes earlier
+endpoint-selection and Jira-access notes for the final consolidation; those
+sections remain historical evidence of the preceding PRs.
+
+### Final implementation review
+
+Player actions are now `create_room()` and `join_room(code)`. Both obtain their
+destination from `_client_endpoint()`, which defaults to the constant
+`wss://maestriisigma.ro`. The lobby has no server URL field; saved custom or
+legacy endpoints no longer select a destination. An internal debug-only test
+seam accepts literal plaintext loopback URLs only and cannot select another
+remote service. Release behavior follows the fixed endpoint branch. Disconnect
+messaging obtains the remembered room code after transport cleanup.
+
+The review found no cross-room broadcast or shared AbilityManager regression:
+actual transport senders map to their room authority, outgoing snapshots and
+private replies target room members individually, and each AbilityManager uses
+its parent room GameManager. The gameplay and room lifecycle FSMs remain intact.
+No gameplay rule changes were introduced by the final endpoint/UI repair.
+
+### Checks performed
+
+Validation used macOS Godot 4.6.1 at
+`/Applications/Godot.app/Contents/MacOS/Godot`. The final server scripts were
+staged with `python3 nix/stage-source.py --output /tmp/dutch-final-validation`
+and imported twice. No project script parse errors occurred. The sandboxed
+editor import emitted macOS certificate-store and editor-settings write
+warnings; the real listener tests were run with loopback access and passed.
+
+| Check | Observed result |
+| --- | --- |
+| `verify_private_views.tscn` in the staged project | PASS: hidden own/opponent hands, count-only deck, private pending draw, initial/Queen quotas, completion/reset revocation, blind Jack, public discard, and scoring. |
+| `verify_reconnect_tokens.tscn` in the staged project | PASS: room registration, private room-scoped tokens, cross-room rejection, unknown-room errors, rotation, and cleanup. |
+| `run_websocket_smoke.py --godot /Applications/Godot.app/Contents/MacOS/Godot --project /tmp/dutch-final-validation` | PASS: two and four real clients create/join rooms, reject forged/type/ownership/turn probes, and complete turn cycles. The runner also passed its reconnect and multiroom subtests. |
+| `run_websocket_reconnect.py` against the staged project | PASS: name impersonation and wrong token rejected; valid token recovers the original seat/resources and private view. |
+| `run_multiroom_isolation.py` against the staged project | PASS: concurrent rooms; roster/state/emote isolation; unknown/full/started/bogus-token errors; rematch rotation; independent room cleanup. |
+| Full-project `verify_unknown_render.tscn` | PASS: actual Card3D unknown/reveal/unknown materials and face-down state. |
+| Full-project `test_multiplayer_polish_smoke.gd` | PASS: fixed endpoint ignores stale saved URLs, rejects remote and loopback-lookalike test overrides, accepts debug loopback, and preserves room/name persistence. |
+| `run_lobby_flow.py` with the full client project and staged server | PASS in headless and rendered runs: actual CREATE/JOIN button signals, normalized room-code entry, room acknowledgement, SceneLoader transition, two human four-card hands, private card-click peeks, draw/discard, and end-turn controls. Both clients completed a turn. |
+| Rendered lobby layout | Captured 1280x720 and 640x720 screenshots; geometry checks passed and the coordinator inspected the narrow screenshot. Room-code/copy and server status remain readable horizontal rows without a URL input. |
+| `git diff --check` | PASS. |
+
+Local protocol logs are under the temporary directories
+`dutch-websocket-smoke-_a5a_y2d`, `dutch-websocket-reconnect-_3ya5v6h`, and
+`dutch-multiroom-bqfcriyq` in the macOS temporary directory. The UI Validator's
+headless and rendered evidence is in `dutch-lobby-flow-j69mpoq7` and
+`dutch-lobby-flow-bsjijoum`; both clients' logs contain the complete UI-flow PASS
+marker. These temporary paths are local execution evidence, not committed
+artifacts or a substitute for CI. The client-only UI test is excluded from the
+minimal server staging, and the full-project flow is included in PR CI.
+
+### Production compatibility finding and reproduction
+
+Initial state: the public `wss://maestriisigma.ro` endpoint remains on its existing
+deployment. No service restart or activation was performed. A read-only HTTP
+HEAD returned 502, while a WebSocket upgrade returned HTTP 101; the HEAD result
+alone therefore does not establish a WebSocket service outage.
+
+Action: the coordinator connected the final Godot multiroom test client using
+`--role=probe_unknown --room=wss://maestriisigma.ro --code=ZZZZZZ`.
+Expected: a compatible room-code server rejects the unknown code with the
+`registration_rejected` RPC and a clear room-not-found reason.
+Actual: Godot reported a NetworkManager RPC node checksum failure and a
+`start_match` Dictionary-to-int argument mismatch. This confirms that the public
+server and final client expose incompatible RPC contracts. It does not identify
+the exact deployed commit. Matching local final server/client revisions pass.
+
+The remedy for rollout is a coordinated rebuild/deployment of this final server
+and all distributed clients from the same supported revision. The PR prepares
+that source; it does not repair production merely by being opened or merged.
+No production deployment, certificate renewal validation, or client publication
+is claimed. Nix evaluation/build was not repeated on this macOS host because no
+Nix CLI is installed; staging and packaging inclusion were reviewed instead.
+The Linux-only experimental QA script was not executed locally.
+
+### Handoff state
+
+Jira became available during the consolidation. KAN-181 is assigned to the
+current agent account and In Review; related privacy/reconnect/hosting
+items remain In Review. No issue or original PR was closed and no PR merged.
+The final draft [PR #80](https://github.com/DinVin24/dutch/pull/80) targets
+`develop` and supersedes the two original integration PRs.
+
+
+### Published PR verification
+
+Validator explicitly inspected `gh pr view 80` and `gh pr diff 80`, including
+its published file list and full diff, against `implementation_plan.md` and the
+README. At verification the PR was OPEN and draft, with base `develop`, source
+`codex/final-secure-room-multiplayer`, and head
+`4e49cac477563c1f274c4f276c07c85fa2280e26`. Its Conventional Commit includes the
+Executor role in the body, and its plain-text PR description identifies #78/#79
+as superseded without closing them.
+
+The published diff contains the intended fixed production endpoint, removed URL
+control/persistence, debug-only loopback seam, preserved recipient privacy and
+room-scoped authority/reconnect handling, Container-based readable rows, and the
+new actual lobby-to-board regression in CI. README rules remain unchanged by the
+consolidation. No additional actionable discrepancy was found in this published
+PR review. No runtime tests were repeated for this final metadata/diff check.
+
+At that observation, the QA Pipeline test job for source head `4e49cac` was
+IN_PROGRESS, with no conclusion yet; build/export completion was not established.
+The authoritative [CI run 47669017300](https://github.com/DinVin24/dutch/actions/runs/47669017300)
+and [PR checks](https://github.com/DinVin24/dutch/pull/80/checks) show subsequent
+results. A documentation checkpoint after this review changes the PR head and
+must receive its own CI result; this record does not predict a passing run.
