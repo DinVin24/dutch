@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run real headless WebSocket clients against a temporary dedicated authority.
+"""Run real headless WebSocket clients against a local authority or the managed WSS service.
 
 This focused test is separate from the opt-in experimental Linux QA pipeline.
-Logs remain in the printed temporary directory; no production endpoint is used.
+Logs remain in the printed temporary directory. Production requires --endpoint.
 """
 import argparse
 import os
@@ -17,6 +17,7 @@ from run_multiroom_isolation import run as run_multiroom
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--godot", required=True)
 parser.add_argument("--project", required=True, type=Path, help="Minimal project from nix/stage-source.py")
+parser.add_argument("--endpoint", choices=["wss://maestriisigma.ro"], help="Use the deployed managed service instead of launching a local authority")
 args = parser.parse_args()
 logs = Path(tempfile.mkdtemp(prefix="dutch-websocket-smoke-"))
 print(f"Test logs: {logs}", flush=True)
@@ -25,17 +26,19 @@ for count in (2, 4):
     processes = []
     streams = []
     try:
-        env = dict(os.environ, DUTCH_PORT=str(port), DUTCH_MIN_PLAYERS=str(count), DUTCH_START_DELAY="2")
-        server_log = logs / f"server-{count}.log"
-        output = server_log.open("w")
-        streams.append(output)
-        server = subprocess.Popen([args.godot, "--headless", "--path", str(args.project)], env=env, stdout=output, stderr=subprocess.STDOUT)
-        processes.append(server)
-        deadline = time.monotonic() + 15
-        while "DUTCH_WEBSOCKET_READY=" not in server_log.read_text():
-            if server.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(f"Authority failed to start: {server_log.read_text()}")
-            time.sleep(.1)
+        endpoint = args.endpoint or f"ws://127.0.0.1:{port}"
+        if not args.endpoint:
+            env = dict(os.environ, DUTCH_PORT=str(port), DUTCH_MIN_PLAYERS=str(count), DUTCH_START_DELAY="2")
+            server_log = logs / f"server-{count}.log"
+            output = server_log.open("w")
+            streams.append(output)
+            server = subprocess.Popen([args.godot, "--headless", "--path", str(args.project)], env=env, stdout=output, stderr=subprocess.STDOUT)
+            processes.append(server)
+            deadline = time.monotonic() + 15
+            while "DUTCH_WEBSOCKET_READY=" not in server_log.read_text():
+                if server.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError(f"Authority failed to start: {server_log.read_text()}")
+                time.sleep(.1)
         clients = []
         code_file = logs / f"room-{count}.code"
         creator_log = logs / f"client-{count}-0.log"
@@ -45,7 +48,7 @@ for count in (2, 4):
             [
                 args.godot, "--headless", "--path", str(args.project),
                 "res://server/tests/smoke_client.tscn", "--",
-                f"--room=ws://127.0.0.1:{port}", "--create", f"--code-file={code_file}",
+                f"--room={endpoint}", "--create", f"--code-file={code_file}",
                 "--name=Smoke0", f"--players={count}",
             ],
             stdout=creator_output, stderr=subprocess.STDOUT,
@@ -66,7 +69,7 @@ for count in (2, 4):
                 [
                     args.godot, "--headless", "--path", str(args.project),
                     "res://server/tests/smoke_client.tscn", "--",
-                    f"--room=ws://127.0.0.1:{port}", f"--code={room_code}",
+                    f"--room={endpoint}", f"--code={room_code}",
                     f"--name=Smoke{seat}", f"--players={count}",
                 ],
                 stdout=output, stderr=subprocess.STDOUT,
@@ -96,6 +99,6 @@ for count in (2, 4):
             stream.close()
 
 # Exercise recovery through the real match/registration path after turn-flow tests.
-run_reconnect(args.godot, args.project)
+run_reconnect(args.godot, args.project, args.endpoint)
 # Exercise concurrent rooms, room isolation, capacity/errors, and rematch on one server.
-run_multiroom(args.godot, args.project)
+run_multiroom(args.godot, args.project, args.endpoint)

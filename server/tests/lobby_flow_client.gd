@@ -33,7 +33,8 @@ func _run() -> void:
 			screenshot = arg.trim_prefix("--screenshot=")
 		elif arg.begins_with("--name="):
 			username = arg.trim_prefix("--name=")
-	NetworkManager._test_endpoint = endpoint
+	# Production checks exercise the shipped endpoint with no debug redirection.
+	NetworkManager._test_endpoint = "" if endpoint == SettingsManager.DEFAULT_SERVER_URL else endpoint
 	NetworkManager.lobby_error.connect(_fail)
 	NetworkManager.server_disconnected.connect(func(): _fail("Unexpected server disconnect"))
 	NetworkManager.room_joined.connect(_record_code)
@@ -82,6 +83,9 @@ func _run() -> void:
 				_fail("Initial board exposed a hidden card")
 				return
 	var local: int = GameManager.local_player_idx
+	if not screenshot.is_empty() and DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(screenshot.get_basename() + "-board.png")
 	for slot in range(2):
 		var card: Node = board.player_hands[local][slot]
 		card.card_clicked.emit(card, card.data)

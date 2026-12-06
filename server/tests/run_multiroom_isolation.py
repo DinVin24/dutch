@@ -8,10 +8,11 @@ import tempfile
 import time
 
 
-def run(godot: str, project: Path) -> None:
+def run(godot: str, project: Path, endpoint: str | None = None) -> None:
     logs = Path(tempfile.mkdtemp(prefix="dutch-multiroom-"))
     print(f"Multiroom logs: {logs}", flush=True)
     port = 19094
+    client_endpoint = endpoint or f"ws://127.0.0.1:{port}"
     processes = []
     streams = []
 
@@ -22,7 +23,7 @@ def run(godot: str, project: Path) -> None:
         cmd = [
             godot, "--headless", "--path", str(project),
             "res://server/tests/multiroom_client.tscn", "--",
-            f"--room=ws://127.0.0.1:{port}",
+            f"--room={client_endpoint}",
             f"--role={role}",
             f"--name={name}",
         ]
@@ -48,16 +49,19 @@ def run(godot: str, project: Path) -> None:
 
     try:
         server_log = logs / "server.log"
-        srv_stream = server_log.open("w")
-        streams.append(srv_stream)
-        env = dict(os.environ, DUTCH_PORT=str(port), DUTCH_MIN_PLAYERS="2", DUTCH_START_DELAY="1")
-        server = subprocess.Popen([godot, "--headless", "--path", str(project)], env=env, stdout=srv_stream, stderr=subprocess.STDOUT)
-        processes.append(server)
-        deadline = time.monotonic() + 10
-        while "DUTCH_WEBSOCKET_READY=" not in server_log.read_text():
-            if server.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(f"Authority failed to start: {server_log.read_text()}")
-            time.sleep(0.05)
+        server_log.write_text("Remote WSS test; no local authority started.\n")
+        if not endpoint:
+            server_log = logs / "server.log"
+            srv_stream = server_log.open("w")
+            streams.append(srv_stream)
+            env = dict(os.environ, DUTCH_PORT=str(port), DUTCH_MIN_PLAYERS="2", DUTCH_START_DELAY="1")
+            server = subprocess.Popen([godot, "--headless", "--path", str(project)], env=env, stdout=srv_stream, stderr=subprocess.STDOUT)
+            processes.append(server)
+            deadline = time.monotonic() + 10
+            while "DUTCH_WEBSOCKET_READY=" not in server_log.read_text():
+                if server.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError(f"Authority failed to start: {server_log.read_text()}")
+                time.sleep(0.05)
 
         # 1. Start Room B (watchers) first so it stays active in MATCH across Room A's full lifecycle.
         code_b_file = logs / "room_b.code"
@@ -76,9 +80,9 @@ def run(godot: str, project: Path) -> None:
 
         # Wait until Room B enters MATCH before probing active-match errors against Room B.
         match_deadline = time.monotonic() + 15
-        while f"DUTCH_ROOM_MATCH_STARTED={code_b}:2" not in server_log.read_text():
+        while "DUTCH_TEST_MATCH_READY" not in b1_log.read_text():
             if time.monotonic() > match_deadline:
-                raise RuntimeError(f"Room B did not enter MATCH: {server_log.read_text()}")
+                raise RuntimeError(f"Room B did not enter MATCH: {b1_log.read_text()}")
             time.sleep(0.1)
 
         # 3. Probe unknown code, active match without token, and bogus token against Room B.
@@ -106,28 +110,30 @@ def run(godot: str, project: Path) -> None:
             if rc != 0 or "PASS:" not in content or "SCRIPT ERROR:" in content:
                 raise RuntimeError(f"Room B failed ({lp}): {content}\nServer:\n{server_log.read_text()}")
 
-        # 5. Dedicated deterministic full-room (4/4) check on a fresh waiting room (15s countdown).
+        # 5. Full-room (4/4) check in a fresh waiting room; local authority uses a 15s countdown.
         port_full = 19095
-        srv_full_log = logs / "server-full.log"
-        srv_full_stream = srv_full_log.open("w")
-        streams.append(srv_full_stream)
-        srv_full = subprocess.Popen(
-            [godot, "--headless", "--path", str(project)],
-            env=dict(os.environ, DUTCH_PORT=str(port_full), DUTCH_MIN_PLAYERS="2", DUTCH_START_DELAY="15"),
-            stdout=srv_full_stream, stderr=subprocess.STDOUT,
-        )
-        processes.append(srv_full)
-        dl = time.monotonic() + 10
-        while "DUTCH_WEBSOCKET_READY=" not in srv_full_log.read_text():
-            if srv_full.poll() is not None or time.monotonic() > dl:
-                raise RuntimeError(f"Full-room server failed: {srv_full_log.read_text()}")
-            time.sleep(0.05)
+        full_endpoint = endpoint or f"ws://127.0.0.1:{port_full}"
+        if not endpoint:
+            srv_full_log = logs / "server-full.log"
+            srv_full_stream = srv_full_log.open("w")
+            streams.append(srv_full_stream)
+            srv_full = subprocess.Popen(
+                [godot, "--headless", "--path", str(project)],
+                env=dict(os.environ, DUTCH_PORT=str(port_full), DUTCH_MIN_PLAYERS="2", DUTCH_START_DELAY="15"),
+                stdout=srv_full_stream, stderr=subprocess.STDOUT,
+            )
+            processes.append(srv_full)
+            dl = time.monotonic() + 10
+            while "DUTCH_WEBSOCKET_READY=" not in srv_full_log.read_text():
+                if srv_full.poll() is not None or time.monotonic() > dl:
+                    raise RuntimeError(f"Full-room server failed: {srv_full_log.read_text()}")
+                time.sleep(0.05)
 
         def spawn_full(tag, role, name, room_code="", code_file=None, expect=""):
             lp = logs / f"{tag}.log"
             st = lp.open("w")
             streams.append(st)
-            cmd = [godot, "--headless", "--path", str(project), "res://server/tests/multiroom_client.tscn", "--", f"--room=ws://127.0.0.1:{port_full}", f"--role={role}", f"--name={name}"]
+            cmd = [godot, "--headless", "--path", str(project), "res://server/tests/multiroom_client.tscn", "--", f"--room={full_endpoint}", f"--role={role}", f"--name={name}"]
             if room_code:
                 cmd.append(f"--code={room_code}")
             if code_file is not None:
@@ -145,7 +151,11 @@ def run(godot: str, project: Path) -> None:
         f3, _ = spawn_full("f3", "room_c_member", "F3", room_code=full_code)
         f4, _ = spawn_full("f4", "room_c_member", "F4", room_code=full_code)
         # Wait until all 4 clients have joined before testing the 5th client.
-        time.sleep(1.2)
+        roster_deadline = time.monotonic() + 10
+        while "DUTCH_TEST_ROSTER=4" not in f1_log.read_text():
+            if f1.poll() is not None or time.monotonic() > roster_deadline:
+                raise RuntimeError(f"Four clients did not join the waiting room: {f1_log.read_text()}")
+            time.sleep(0.02)
         f5, f5_log = spawn_full("f5", "probe_full", "F5", room_code=full_code, expect="is full")
         rc5 = f5.wait(timeout=15)
         c5 = f5_log.read_text()
@@ -171,5 +181,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", required=True)
     parser.add_argument("--project", required=True, type=Path)
+    parser.add_argument("--endpoint", choices=["wss://maestriisigma.ro"], help="Test the managed production service")
     arguments = parser.parse_args()
-    run(arguments.godot, arguments.project)
+    run(arguments.godot, arguments.project, arguments.endpoint)

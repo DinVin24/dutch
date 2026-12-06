@@ -109,3 +109,24 @@ The shared [Nixpkgs pin](nixpkgs.nix) and [Godot pin](godot.nix) keep builds
 reproducible. There is no custom release manager or private configuration rewrite.
 OS installation, provider controls, real certificate issuance, client publishing
 and visual gameplay validation remain separate steps with separate evidence.
+
+## Observed final rollout — 2026-12-06
+
+The Lead authorized deployment after PR #80's reviewed head `3a4c40c` passed CI.
+That exact revision is now activated on the configured VPS. Public certificate
+validation, live two/four-player protocol tests, rendered native lobby/gameplay,
+and two manually operated exported Web clients passed. The former RPC mismatch
+was absent with these matching final clients. See the latest walkthrough.md
+section for deployment generation, backup, logs and limits.
+
+Reproduce focused live checks only when authorized; they create fresh QA rooms:
+
+```sh
+python3 server/tests/run_websocket_smoke.py --godot /path/to/godot4 --project . --endpoint wss://maestriisigma.ro
+python3 server/tests/run_lobby_flow.py --godot /path/to/godot4 --project . --endpoint wss://maestriisigma.ro --rendered
+```
+
+Live checks leave the server running and never restart or reconfigure it.
+The default harness mode remains an isolated local authority. Client artifacts
+from CI run 47669122705 match the deployed gameplay. Publishing them to players
+and interactive Windows/Android device verification were not part of this rollout.

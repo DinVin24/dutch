@@ -39,3 +39,21 @@ Retain built-in WebSocket transport with Nginx TLS, a seatless dedicated authori
 ## Assumptions and limits
 
 The product is a privately operated service, so configurable player hosting is outside scope. A room code identifies a waiting room; the secret reconnect token proves ownership of an active seat. The VPS operator is trusted and TLS terminates at Nginx on the same host as the loopback Godot authority. Public ACME, production activation, and published client rollout require their own observed evidence and are not implied by preparing this PR.
+
+## Authorized production rollout follow-up
+
+After PR #80 passed CI, the Lead explicitly requested deploying the server and
+testing the final product. That request authorizes activation and supersedes the
+prior no-deployment scope for this follow-up. Deploy reviewed commit `3a4c40c` to
+the configured `dutch-vps`, back up the existing source/system generation, retain
+private host configuration and SSH policy, and verify real public WSS/TLS.
+
+Add opt-in live endpoint modes to the test harnesses (local remains default),
+creating fresh QA rooms only and never restarting the service from a test.
+Validate two/four humans, private views/peeks, turn cycles, room isolation,
+reconnect ownership, rematch and cleanup. Exercise rendered native UI and the
+actual exported Web artifact with browser clicks through the public service.
+Record exact deployed revision, TLS validity, health, evidence and limitations
+in walkthrough.md. These follow-up changes affect tests/docs only, so the
+reviewed gameplay/server package remains the deployed revision. Client publishing
+and PR merging are not requested by this rollout instruction.

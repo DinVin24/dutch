@@ -47,6 +47,7 @@ func _ready() -> void:
 	NetworkManager.lobby_error.connect(_on_lobby_error)
 	NetworkManager.server_disconnected.connect(_on_server_disconnected)
 	NetworkManager.room_joined.connect(_on_room_joined)
+	NetworkManager.players_updated.connect(func(): print("DUTCH_TEST_ROSTER=%d" % NetworkManager.players.size()))
 	GameManager.multiplayer_sync_applied.connect(_on_snapshot)
 	GameManager.player_emoted.connect(_on_emote)
 
@@ -137,6 +138,8 @@ func _on_snapshot() -> void:
 			return
 
 	var state := GameManager.current_state
+	if not saw_initial_peek and state == GameManager.GameState.INITIAL_PEEK:
+		print("DUTCH_TEST_MATCH_READY")
 	if role.begins_with("room_c_"):
 		return
 

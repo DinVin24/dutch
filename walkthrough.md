@@ -569,3 +569,117 @@ The authoritative [CI run 47669017300](https://github.com/DinVin24/dutch/actions
 and [PR checks](https://github.com/DinVin24/dutch/pull/80/checks) show subsequent
 results. A documentation checkpoint after this review changes the PR head and
 must receive its own CI result; this record does not predict a passing run.
+
+## Authorized live deployment and product verification — 2026-12-06
+
+The Lead subsequently explicitly authorized server deployment and final product
+testing. This section supersedes the earlier unactivated-production limitation:
+the coordinator deployed the reviewed server/client source revision `3a4c40c`
+and the post-deployment checks below passed against `wss://maestriisigma.ro`.
+The preceding RPC mismatch observation describes the deployment before this
+activation, not the current verified service.
+
+### Deployment identity, preservation, and health
+
+The coordinator recorded successful NixOS activation of generation
+`pz5bb3ipwp652jav0x82zg9l44bsf3yr-nixos-system-dutch-game-26.11.937.dd3cfcafd316`
+using package `12c7qmqf941di9jrjm6zlpi28r5xs7zb-dutch-server-0.1.0` from revision
+`3a4c40c`. The private `/etc/nixos/configuration.nix` SHA-256 remained unchanged:
+`32e0a032b825281b901fdcdebe264ba978a58deffeedce39c941c47fe3451b0a`.
+The pre-deployment source was backed up at
+`/var/backups/dutch/source-before-final-20261206.tar.gz`, with the prior system
+reference retained in the corresponding `system-before-final` file. No Git
+identity or private host configuration rewrite was required.
+
+Post-test service inspection recorded invocation
+`d6349b25c30747f2a4246f9fdcd097dd`, `NRestarts=0`, and approximately 55 MB memory.
+Godot remained bound to its private loopback listener; Nginx and SSH were active.
+The journal recorded cleanup of the test rooms. Client test processes were
+closed by their harness cleanup; the live service was left running.
+
+Normal certificate trust and TLS 1.3 were verified for `maestriisigma.ro`, with a
+Let's Encrypt YE1 certificate valid from 2026-12-06 through 2027-03-06. The ACME
+renewal timer was enabled with its next run on 2026-12-07. Actual future renewal
+was not forced or claimed. The WSS clients used standard certificate validation,
+without insecure trust or hostname overrides.
+
+### Live core multiplayer checks
+
+The Validator ran the existing aggregate protocol suite against the deployed
+managed endpoint, creating fresh isolated test rooms:
+
+```sh
+python3 server/tests/run_websocket_smoke.py \
+  --godot /Applications/Godot.app/Contents/MacOS/Godot \
+  --project /tmp/dutch-final-validation \
+  --endpoint wss://maestriisigma.ro
+```
+
+The command exited 0. Both two- and four-player rooms completed full turn cycles
+with private recipient views, exactly four initial face-down cards per human,
+a seatless authority, valid initial peeks, count-only deck/52-card conservation,
+and rejection of forged registration and invalid type/ownership/turn actions.
+The live reconnect subtest rejected name-only impersonation and a wrong token,
+then recovered the original seat/resources and private view using the valid
+credential. The live multiroom subtest passed concurrent room isolation,
+unknown/full/started/bogus-token error handling, rematch resource reset and token
+rotation, and independent room cleanup. No client SCRIPT ERROR or FAIL marker was
+found in these logs.
+
+Local evidence directories in the macOS temporary directory are:
+
+- `dutch-websocket-smoke-hlmkl60c`: two/four-client production WSS turn cycles.
+- `dutch-websocket-reconnect-m5h5n31v`: live ownership rejection and recovery.
+- `dutch-multiroom-y1qwpipe`: live isolation, errors, capacity, rematch, and cleanup.
+
+The test runners now optionally accept only the managed production WSS endpoint,
+skipping local authority startup when that explicit argument is used. Their
+existing loopback CI mode remains the default. Client roster/match markers let
+the multiroom runner synchronize without reading a remote service journal; the
+fifth-seat probe follows the confirmed four-seat roster within the normal
+production countdown. These changes are test-only, with no runtime gameplay or
+RPC contract change; the deployed reviewed package remains revision `3a4c40c`.
+Python syntax and diff-whitespace checks passed, and the Validator found no
+additional actionable defect in the harness source diff.
+
+### Live native and exported Web product checks
+
+The UI Validator completed two native rendered two-client flows against the
+real service. Both clients' logs in `dutch-lobby-flow-pkbj9l84` and
+`dutch-lobby-flow-sa6qmtx1` contain the full UI-flow PASS marker: actual lobby
+CREATE/JOIN, SceneLoader, private card clicks, draw/discard, and end-turn controls.
+The second run saved both lobby and game-board screenshots for each client,
+including normal/narrow lobby layouts; no server URL field or collapsed text
+column reappeared.
+
+The coordinator additionally tested the actual Web export artifact from
+[CI run 47669122705](https://github.com/DinVin24/dutch/actions/runs/47669122705),
+served locally over HTTP, using two in-app browser instances connecting to the
+production WSS server. Through actual coordinate clicks, the first client
+created room `QQV444`, copied its code, and the second joined it. Both players
+completed their two initial peeks, then exercised synchronized draw/discard/end
+and draw/swap/end turns. Neither browser produced a SCRIPT ERROR log. Existing
+procedural `GlitchSound` sample-playback warnings were observed as a nonblocking
+audio limitation, not treated as an unqualified clean audio result.
+
+### Remaining scope and handoff
+
+Interactive Windows and Android play was not performed. Exported clients were
+not published or distributed by this rollout, and no pull request was merged.
+Future ACME renewal and long-running service stability require their own later
+observations. The Linux-only experimental QA script was not invoked locally.
+Jira KAN-182 tracks the authorized deployment/verification; it moved through
+In Progress and Validation to In Review with the final evidence handoff.
+
+### Default local-runner compatibility after live harness changes
+
+The Validator also staged a fresh `/tmp/dutch-postdeploy-local`, imported it
+twice, and ran the modified aggregate runner without `--endpoint`. It exited 0:
+two/four-client turn cycles, reconnect rejection/recovery, and concurrent-room
+isolation/errors/capacity/rematch/cleanup all passed with temporary local
+authorities. The second import had no ERROR or SCRIPT ERROR lines. Logs are in
+`dutch-websocket-smoke-zncs_5g0`, `dutch-websocket-reconnect-4vc_ldsz`, and
+`dutch-multiroom-bi9nw5o4` in the macOS temporary directory. Python syntax checks
+for all four changed runners and `git diff --check` passed. This confirms the
+existing default loopback mode still works alongside the new explicit live mode;
+it does not substitute for the final pushed head's Linux CI/export results.

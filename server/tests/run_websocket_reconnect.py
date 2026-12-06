@@ -8,10 +8,11 @@ import tempfile
 import time
 
 
-def run(godot: str, project: Path) -> None:
+def run(godot: str, project: Path, endpoint: str | None = None) -> None:
     logs = Path(tempfile.mkdtemp(prefix="dutch-websocket-reconnect-"))
     print(f"Reconnect logs: {logs}", flush=True)
     port = 19086
+    client_endpoint = endpoint or f"ws://127.0.0.1:{port}"
     processes = []
     streams = []
 
@@ -21,7 +22,7 @@ def run(godot: str, project: Path) -> None:
         streams.append(output)
         command = [godot, "--headless", "--path", str(project)]
         if scene:
-            command.extend([scene, "--", f"--room=ws://127.0.0.1:{port}", f"--role={role}"])
+            command.extend([scene, "--", f"--room={client_endpoint}", f"--role={role}"])
             if extra_args:
                 command.extend(extra_args)
         env = dict(os.environ, DUTCH_PORT=str(port), DUTCH_MIN_PLAYERS="2", DUTCH_START_DELAY="1")
@@ -30,12 +31,15 @@ def run(godot: str, project: Path) -> None:
         return process, output_path
 
     try:
-        server, server_log = launch("server")
-        deadline = time.monotonic() + 10
-        while "DUTCH_WEBSOCKET_READY=" not in server_log.read_text():
-            if server.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(f"Authority failed to start: {server_log.read_text()}")
-            time.sleep(.05)
+        server_log = logs / "server.log"
+        server_log.write_text("Remote WSS test; no local authority started.\n")
+        if not endpoint:
+            server, server_log = launch("server")
+            deadline = time.monotonic() + 10
+            while "DUTCH_WEBSOCKET_READY=" not in server_log.read_text():
+                if server.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError(f"Authority failed to start: {server_log.read_text()}")
+                time.sleep(.05)
         code_file = logs / "reconnect.code"
         buddy, buddy_log = launch("buddy", "res://server/tests/reconnect_client.tscn", "buddy", [f"--code-file={code_file}"])
         code_deadline = time.monotonic() + 10
@@ -76,5 +80,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", required=True)
     parser.add_argument("--project", required=True, type=Path)
+    parser.add_argument("--endpoint", choices=["wss://maestriisigma.ro"], help="Test the managed production service")
     arguments = parser.parse_args()
-    run(arguments.godot, arguments.project)
+    run(arguments.godot, arguments.project, arguments.endpoint)
