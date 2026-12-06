@@ -8,14 +8,14 @@ STUN/TURN server, WebRTC extension, container or additional hosting platform.
 
 ## Connection and capacity
 
-Clients connect directly to the configured `wss://` server endpoint (defaulting to
-`wss://maestriisigma.ro` in the client lobby, with an editable server field for
-self-hosted or local `ws://127.0.0.1:9080` testing). One player chooses `CREATE_ROOM`
-to allocate a unique 6-character room code on the server, and friends enter that code
-and choose `JOIN_ROOM`. Native, web and Android clients must all be rebuilt with the
-server protocol; old published exports cannot connect. Android still requires the
-Internet export permission. Plain `ws://` is restricted to literal loopback
-addresses for local development.
+Clients always connect to `wss://maestriisigma.ro`. Players enter their name and
+choose `CREATE_ROOM`, or enter a friend's 6-character code and choose `JOIN_ROOM`.
+There is no server URL field or saved endpoint preference. Legacy saved URL values
+are ignored. This is the managed game service, not a player hosting interface.
+Native, web and Android clients must all be rebuilt with the server protocol;
+old published exports cannot connect. Android requires the Internet export permission.
+Only debug test scenes can set `NetworkManager._test_endpoint` to a literal
+`ws://127.0.0.1:<port>` or `ws://[::1]:<port>` endpoint. Release builds ignore it.
 
 Peer 1 runs the authority without occupying a player seat and hosts multiple isolated
 rooms concurrently in one process (default up to 32 active rooms via `DUTCH_MAX_ROOMS`,

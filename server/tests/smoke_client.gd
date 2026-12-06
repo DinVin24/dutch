@@ -48,6 +48,7 @@ func _ready() -> void:
 	if server_url.is_empty() or username.is_empty() or (mode == "join" and room_code.is_empty()):
 		_fail("Server URL, username, and --create or --code are required")
 		return
+	NetworkManager._test_endpoint = server_url
 	NetworkManager.set_local_player_name(username)
 	NetworkManager.lobby_error.connect(_fail)
 	NetworkManager.server_disconnected.connect(func(): _fail("Server disconnected"))
@@ -62,7 +63,7 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_probe_before_match)
 	GameManager.multiplayer_sync_applied.connect(_on_snapshot)
 	deadline_msec = Time.get_ticks_msec() + 90000
-	var ok: bool = NetworkManager.create_room(server_url) if mode == "create" else NetworkManager.join_room(server_url, room_code)
+	var ok: bool = NetworkManager.create_room() if mode == "create" else NetworkManager.join_room(room_code)
 	if not ok:
 		_fail("Could not begin room %s" % mode)
 

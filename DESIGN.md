@@ -285,7 +285,7 @@ flowchart TB
         S1["Title"]
         S2["Name row<br/>label + name input"]
         S3["Connection row<br/>CREATE_ROOM // room code input + JOIN_ROOM"]
-        S3b["Server row<br/>SERVER + configurable endpoint (default wss://maestriisigma.ro)"]
+        S3b["Managed service<br/>Automatic connection to wss://maestriisigma.ro"]
         S4["Stats + wrapped status/error label"]
         S5["Back button"]
         S1 --> S2 --> S3 --> S3b --> S4 --> S5

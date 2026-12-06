@@ -7,7 +7,7 @@ operation separately from implementation and evaluation.
 
 ## Prepare DNS, configuration and clients
 
-Choose a public hostname you control and point its DNS to the VPS. Allow TCP
+Point the managed `maestriisigma.ro` hostname to the VPS. Allow TCP
 80/443 and your existing SSH port in the provider firewall. Remove the former
 WebRTC UDP 1024-65535 allowance if it was added for Dutch. Keep other host policies
 and unrelated services intact. Godot binds to loopback; never forward its 9080
@@ -23,22 +23,36 @@ imports = [
   /srv/dutch/nix/deployment.nix
 ];
 services.dutch-server = {
-  domain = "YOUR_PUBLIC_DNS_HOSTNAME";
+  domain = "maestriisigma.ro";
   acmeEmail = "YOUR_CONTACT_EMAIL";
 };
 ```
 
-Replace both placeholders. The module requires them and configures NixOS Nginx
+Replace the contact placeholder. The module requires them and configures NixOS Nginx
 and ACME, including acceptance of the certificate provider's terms. Do not copy
 the evaluation-only `example.invalid` configuration to production. Keep private
 host configuration outside the repository and outside `/srv/dutch`.
 
 Rebuild native, web and Android clients from the same protocol revision as the
 server. Players use `CREATE_ROOM` / `JOIN_ROOM` with 6-character server room codes
-against the configured `wss://` endpoint (pre-filled as `wss://maestriisigma.ro` or
-changed to your hostname in the lobby `SERVER` field). Legacy Render/WebRTC clients
+against the fixed `wss://maestriisigma.ro` endpoint. Players cannot choose a server. Legacy Render/WebRTC clients
 and player-hosted sessions do not work with this protocol. The new server does not
 silently fall back to WebRTC.
+
+## Matching revisions are mandatory
+
+A healthy TLS/WebSocket upgrade alone does not establish protocol compatibility.
+On 2026-12-06 the public endpoint accepted an HTTP 101 upgrade, but a client from
+this consolidation received RPC checksum failures on `/root/NetworkManager` and
+an argument mismatch (`start_match`: Dictionary instead of int). The probe requested only joining an unknown code, not room creation. The deployed service and restored clients
+therefore do not share the same RPC contract. An ordinary HTTP HEAD returned 502;
+the WebSocket and Godot observations are the relevant protocol evidence.
+
+Deploy the exact final PR commit to the server and distribute client builds from
+that same commit. Test CREATE_ROOM, copy code, JOIN_ROOM, two private initial peeks,
+a turn, reconnection and play-again through the public hostname. Do not mix PR #78
+server binaries with PR #79 or consolidation clients. Server restart ends existing
+rooms. This PR prepares the matching source/builds; it does not activate production.
 
 ## Build and activate
 

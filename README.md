@@ -160,8 +160,8 @@ godot4 --headless --path /tmp/dutch-server-test --editor --import --quit
 godot4 --headless --path /tmp/dutch-server-test
 ```
 
-În două instanțe ale jocului, introdu un nume (adresa implicită este `wss://maestriisigma.ro`, sau `ws://127.0.0.1:9080` pentru testare locală). Primul jucător apasă `CREATE_ROOM` pentru a obține un cod unic de cameră (6 caractere), iar prietenii introduc codul și apasă `JOIN_ROOM`. Serverul începe automat după minimum doi oameni (maximum patru per cameră) și poate găzdui simultan mai multe camere izolate în același proces.
-`ws://` este permis numai pentru adrese loopback literale. Pentru internet, clientul folosește `wss://` cu certificat valid. Nu mai există găzduire peer-to-peer din client sau semnalizare Render/WebRTC. Exporturile Windows/Web/Android și serverul trebuie reconstruite împreună pentru acest protocol; build-urile vechi nu sunt compatibile.
+În două instanțe ale jocului, introdu un nume. Jocul se conectează automat la `wss://maestriisigma.ro`; jucătorii nu aleg și nu introduc adresa serverului. Primul jucător apasă `CREATE_ROOM` pentru a obține un cod unic de cameră (6 caractere), iar prietenii introduc codul și apasă `JOIN_ROOM`. Serverul începe automat după minimum doi oameni (maximum patru per cameră) și poate găzdui simultan mai multe camere izolate în același proces.
+Testele automate folosesc un override intern pentru loopback, disponibil numai în build-uri debug; acesta nu este o setare pentru jucători. Pentru internet, clientul folosește `wss://maestriisigma.ro` cu certificat valid. Nu mai există găzduire peer-to-peer din client sau semnalizare Render/WebRTC. Exporturile Windows/Web/Android și serverul trebuie reconstruite împreună pentru acest protocol; build-urile vechi nu sunt compatibile.
 
 Teste dedicate, separate de pipeline-ul experimental Linux:
 

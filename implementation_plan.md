@@ -1,68 +1,41 @@
-# Implementation Plan: Multi-Room WebSocket Codes & Lobby Layout Repair
+# Implementation Plan: Final Secure Multiplayer and Room Codes
 
-## Scope and context
+## Scope and workflow
 
-Follow-up on PR #78 (`codex/secure-websocket-multiplayer`), branched to `codex/restore-room-codes`.
-Open GitHub issues were checked (`gh issue list --state open`): none.
-Jira task `KAN-180` (audio/server-dependency refactor) stays in backlog and out of scope.
-Jira integration is not connected in this local environment; Jira status notes are recorded in `task.md` and `walkthrough.md` for manual sync or post-handoff update.
+Planner: consolidate PR #78 (secure dedicated WebSockets) and PR #79 (restored room codes and lobby layout) into one reviewable draft PR targeting `develop` on `codex/final-secure-room-multiplayer`. Use the room-code branch as the additive implementation baseline because it already contains the secure transport and recipient-privacy changes. Preserve both original PRs for reference; do not merge or close them from this task.
 
-### Existing server finding
+The Lead reports that the secure branch connects successfully but lacks room codes and has vertically wrapped server text; the room-code branch repairs layout but fails functionally. An ordinary HTTP HEAD returned 502, while a WebSocket upgrade returned 101. A subsequent Godot unknown-code registration probe observed RPC checksum failures and a start_match argument mismatch, establishing an incompatible deployed RPC contract without identifying its exact revision. Open GitHub issues were checked and none were returned. Jira became connected during execution. KAN-181 is assigned to the authenticated user and tracks this consolidation (In Progress during implementation, Validation during checks, In Review at PR handoff). KAN-157/KAN-158/KAN-56 retain their existing In Review state; KAN-180 remains outside scope.
 
-The `codex/secure-websocket-multiplayer` server (`server/dedicated_server.gd`, `network_manager.gd`, `game_manager.gd`) supports **only one match per Godot process**:
-- `GameManager` and `NetworkManager` hold single global match state (`players`, `players_info`, `deck_manager`, `peer_to_idx`, `_seat_tokens`, `_match_generation`).
-- `server/dedicated_server.gd` runs one `Lifecycle` state machine and quits the process (`get_tree().quit(0)`) when a finished match drops below `minimum_players`.
+Executor owns code, scenes, focused regression coverage, and `task.md`. Validator checks the final implementation against this plan and README, records actual results and remaining limitations in `walkthrough.md`, and returns exact initial state/actions/expected/actual reproduction details for any defect. Cross-role signal dependencies are the lobby's room-joined/game-started notifications, scene loading, and singleton RPC dispatch to each room authority.
 
-### Multi-room design (Single VPS process, isolated rooms)
+## Authoritative rules and preserved security
 
-Keep one headless Godot 4.6.1 process on `127.0.0.1:9080` behind NixOS Nginx TLS (`wss://maestriisigma.ro` in production, `ws://127.0.0.1:<port>` for local development), preserving recipient-specific card privacy, server-validated draws/peeks, cryptographic reconnect tokens, and strict FSM.
+README remains authoritative: four face-down cards, exactly two initial own-card peeks, Ace=1 through King=13 with King of Diamonds=0, matching-rank Jump-In, Queen peek, blind Jack swap, Dutch final turns, economy, elimination, and ability behavior. This repair must preserve the strict gameplay FSM and room lifecycle FSM.
 
-1. **Room representation (`server/room_session.gd`)**:
-   - `ServerRoomSession` is an isolated `Node` child managed by `server/dedicated_server.gd`.
-   - Each room owns: `room_code`, `lifecycle` (`WAITING`, `COUNTDOWN`, `MATCH`, `STOPPING`), `players` roster, `match_settings`, `play_again_votes`, `_match_generation`, `_seat_tokens`, and its own `GameManager` instance (`is_room_instance = true`) with independent `DeckManager`, `AbilityManager`, hands, peeks, grace deadlines, and sync sequence.
-2. **Room creation & code generation**:
-   - Client connects to the configured server endpoint and sends `_register_player` with `mode = "create"`.
-   - Server checks `rooms.size() < max_rooms` (`DUTCH_MAX_ROOMS`, default 32), generates a collision-free 6-character code from unambiguous uppercase alphabet `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` using `Crypto.generate_random_bytes`, creates the room in `WAITING`, adds the peer, and sends `room_joined(room_code)` + `sync_match_settings` + `sync_roster`.
-3. **Room lookup, joining & capacity**:
-   - Client connects with `mode = "join"` and normalized `room_code` (`^[A-Z0-9]{4,12}$`).
-   - Server looks up `rooms[room_code]`.
-   - Clear error reasons are delivered via `registration_rejected(reason)` before the server closes the peer after a short flush window (150ms):
-     - Invalid/missing code format
-     - Unknown room code
-     - Room is `STOPPING`
-     - Room is `MATCH` without a valid room-scoped reconnect token (or invalid/expired token)
-     - Room is full (`players.size() >= maximum_players`, max 4)
-     - Duplicate display name in the target waiting room
-4. **Access & reconnect scoping**:
-   - Knowing a room code is sufficient to join a **waiting/countdown** room (up to 4 seats, unique display name). It is **not** sufficient to enter an active `MATCH`.
-   - Reconnecting to an active `MATCH` requires the 32-byte cryptographic bearer token delivered privately for `(server_url, room_code, match_generation, seat)` within the 15-second disconnect grace window.
-   - Client `NetworkManager` binds `_reconnect_token` to both `_token_endpoint` and `_token_room_code` and omits/clears it when creating a room or joining a different room or endpoint.
-5. **Room lifecycle & isolation**:
-   - Empty rooms in `WAITING`, `COUNTDOWN`, `GAME_OVER`, or `MATCH` with no pending disconnect grace are destroyed immediately without exiting the server process.
-   - `NetworkManager` and `GameManager` autoloads route incoming peer RPCs (`request_action`, `request_player_emote`, `vote_play_again`) strictly through `peer_to_room[sender_id]`.
-   - All outbound RPCs (`sync_roster`, `sync_match_settings`, `start_match`, `update_play_again_status`, `receive_reconnect_token`, `sync_match_state`, `acknowledge_private_peek`, `broadcast_player_emote`) are sent per-peer via `rpc_id` to members of that room only; no global `.rpc()` broadcasts remain.
+Retain built-in WebSocket transport with Nginx TLS, a seatless dedicated authority, recipient-specific unknown hand slots and count-only deck, private pending draws and authorized peek acknowledgments, actual transport-sender validation, and 32-byte cryptographic reconnect credentials scoped to endpoint, room, match generation, and seat. Do not introduce global room broadcasts or client-generated decks/seeds. Preserve private reveals, quotas, disconnect grace, rematch credential rotation, and room isolation.
 
-## Lobby layout repair
+## Implementation contract
 
-Reproduced on `lobby.tscn` with two real instances connected to `ws://127.0.0.1:19091`:
-- Root cause 1: `RoomCodeLabel` inside `HBoxRoomCode` had `autowrap_mode = TextServer.AUTOWRAP_WORD_SMART` set in `lobby.gd` without `size_flags_horizontal = SIZE_EXPAND_FILL`, so `HBoxContainer` squeezed `RoomCodeLabel` to `1px` width and wrapped `"Server: ws://127.0.0.1:19091"` into 28 vertical lines (`865px` tall), pushing `LeftMargin` off-screen.
-- Root cause 2: `LeftMargin` had `offset_right = 520.0` in `lobby.tscn` while `_apply_responsive_layout()` only updated `anchor_right`, causing `LeftMargin` to overflow horizontally (`1134.4px` wide at `1280x720`).
-- Fix:
-  - Reset `LeftMargin` offsets to `0` and apply proper margins (`margin_left`, `margin_right`, `margin_top`, `margin_bottom`) in `_apply_responsive_layout()`.
-  - Separate `HBoxRoomCode` (`RoomCodeLabel` with `SIZE_EXPAND_FILL` + `CopyCodeButton` for `COPY_CODE`) from `ServerStatusLabel` (direct child of `ActiveLobbyPanel` with `SIZE_EXPAND_FILL` + `AUTOWRAP_WORD_SMART`).
-  - Ensure `StatusLabel` and `StartHintLabel` also use `SIZE_EXPAND_FILL` + `AUTOWRAP_WORD_SMART`.
-  - Pre-fill `ServerEdit` from `SettingsManager.get_server_url()` (default `wss://maestriisigma.ro`), separate from `CodeEdit` (`ROOM CODE`), with `CREATE_ROOM` and `JOIN_ROOM` actions.
+1. Fix the player connection destination to `wss://maestriisigma.ro`. Remove the server URL input from the scene and its lobby bindings, validation, focus, and status prompts. Remove saved-URL selection and legacy URL migration as sources of player connection configuration. Previously saved custom endpoints must not redirect either room creation or joining. Player-facing actions accept a username and, for joining, a room code only.
+2. Retain a narrowly scoped internal loopback testing seam in debug builds. It must reject non-loopback plaintext and arbitrary remote endpoint overrides, be unavailable to release players, and never appear as an editable lobby setting. Tests may explicitly connect to their isolated loopback authority without changing the shipped destination or persisting test endpoints.
+3. Salvage room creation and joining from PR #79: cryptographically generated codes, normalized lookup, clear invalid/unknown/full/started-room errors, independent room authorities, two-to-four-player countdown/deal, empty-room cleanup, room-scoped reconnect, and rematch voting. Route incoming actions by the actual sender's room; send all room state and private events only to registered room members.
+4. Investigate deployment revision compatibility alongside application failures. PR #79 changes registration and RPC methods/signatures; a restored client and the secure-only server may be incompatible. Observe what can be verified at the production endpoint without modifying production, compare matching and mismatched revisions where practical, and distinguish confirmed evidence from hypotheses. Document that server and distributed clients must be rebuilt from the same supported revision. Do not deploy, restart production, or claim production repair solely from local tests.
+5. Preserve PR #79's Container-based layout repairs: expanding/wrapping labels, a separate server-status row and room-code/copy row, correct anchored margins, and narrow-screen layout. Keep CREATE_ROOM/JOIN_ROOM and copy-code behavior usable after removing the URL field. If disconnect cleanup loses the room code before UI recovery messaging, preserve the last room through the appropriate signal/state dependency.
+6. Update README and maintainer/deployment documentation to describe the fixed private-service endpoint, room codes, debug-only test access, coordinated rebuild requirements, and observed validation. Remove active instructions telling players to select/self-host a server. Keep packaging of `server/room_session.gd` and existing NixOS TLS/firewall/service behavior intact.
 
-## Verification plan
+## Acceptance and verification
 
-- Reproduce and visually inspect the repaired lobby at normal (`1280x720`) and narrow (`640x720`) viewports with real Godot instances.
-- Focused tests:
-  - `verify_private_views.tscn` (payload privacy, peeks, scoring)
-  - `verify_reconnect_tokens.tscn` (room creation/join, room-scoped tokens, cross-room rejection, unknown/full/active-match errors)
-  - `verify_unknown_render.tscn`
-  - `test_multiplayer_polish_smoke.gd` (room code + default/saved server URL persistence)
-- Real WebSocket integration tests:
-  - `run_websocket_smoke.py` (create room -> join by code for 2 and 4 clients, full turn cycles)
-  - `run_websocket_reconnect.py` (create/join by code, name-only & wrong-token rejection, valid token recovery)
-  - Multi-room isolation & lifecycle test: two concurrent rooms (`Room A`, `Room B`) on one server process verifying isolated rosters, private card payloads, emotes, rematches, invalid-code/full-room/started-room rejections, cross-room token rejection, and clean room cleanup without killing sibling rooms.
-- Check Nix packaging (`nix/package.nix`, `nix/stage-source.py`, `nix/module.nix`) and document `run_experimental_qa.sh` status (Linux-only; prior Lead opt-in was for the preceding migration, and we are on macOS so it runs in Linux CI on PR push if authorized).
+- [ ] A fresh player and a player with a previously saved custom URL both create/join only through `wss://maestriisigma.ro`; no server URL control exists in the lobby.
+- [ ] Debug loopback tests can reach their isolated authority; unsafe or remote overrides are rejected and release behavior remains fixed.
+- [ ] Exercise two actual lobby scenes through CREATE_ROOM, copy/entry of the returned code, JOIN_ROOM, countdown, SceneLoader, and game-board attachment. Complete both initial peeks and at least one authorized turn through the actual UI integration; existing protocol-only clients do not cover scene transition failures.
+- [ ] Verify normal and narrow lobby layouts, readable server status on rows, usable room-code/copy controls, and clear unknown-room errors. Separate automated geometry assertions from any manual visual evidence.
+- [ ] Focused recipient privacy, initial/Queen peek validation, reconnect-token, and unknown-card-render checks pass. Preserve hidden own/opponent cards, count-only deck, private draws, blind Jack behavior, and README scoring.
+- [ ] Matching staged server/client revisions pass real two/four-client room creation/join and turn-cycle smoke, secret-token reconnect, multiroom isolation, error/capacity cases, rematch rotation, and cleanup.
+- [ ] Record any actual production endpoint/protocol observation and revision-mismatch reproduction separately. Do not infer a live deployment version solely from successful TLS or a WebSocket handshake.
+- [ ] Relevant Godot parse/import checks pass; review staged server packaging and test syntax. The Linux-only `run_experimental_qa.sh` remains subject to AGENTS.md's explicit Lead opt-in requirement; do not execute it locally on this macOS workstation.
+- [ ] Validator reviews the final diff and draft PR against this plan and README and records commands, outcomes, and unverified production/export/visual limits in `walkthrough.md`.
+- [ ] Use Conventional Commits with role context, check `git status` before/after major changes, push the consolidation branch, and open a draft PR targeting `develop` with a plain-text description identifying #78/#79 as superseded. Do not merge or close existing PRs/issues.
+
+## Assumptions and limits
+
+The product is a privately operated service, so configurable player hosting is outside scope. A room code identifies a waiting room; the secret reconnect token proves ownership of an active seat. The VPS operator is trusted and TLS terminates at Nginx on the same host as the loopback Godot authority. Public ACME, production activation, and published client rollout require their own observed evidence and are not implied by preparing this PR.

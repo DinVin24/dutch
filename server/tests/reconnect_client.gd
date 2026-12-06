@@ -34,6 +34,7 @@ func _ready() -> void:
 			role = argument.trim_prefix("--role=")
 	username = "ReconnectOwner" if role == "owner" else "ReconnectBuddy"
 	deadline_msec = Time.get_ticks_msec() + 30000
+	NetworkManager._test_endpoint = endpoint
 	NetworkManager.set_local_player_name(username)
 	NetworkManager.lobby_error.connect(_on_connection_error)
 	NetworkManager.server_disconnected.connect(_on_disconnected)
@@ -49,7 +50,7 @@ func _ready() -> void:
 	if endpoint.is_empty() or role not in ["owner", "buddy"]:
 		_fail("Invalid test endpoint/role")
 		return
-	var started: bool = NetworkManager.create_room(endpoint) if role == "buddy" else NetworkManager.join_room(endpoint, target_room_code)
+	var started: bool = NetworkManager.create_room() if role == "buddy" else NetworkManager.join_room(target_room_code)
 	if not started:
 		_fail("Failed connection setup")
 
@@ -131,7 +132,7 @@ func _run_reconnect() -> void:
 	phase = Phase.NAME_ONLY
 	rejection_seen = false
 	NetworkManager._reconnect_token = ""
-	if not NetworkManager.join_room(endpoint, target_room_code):
+	if not NetworkManager.join_room(target_room_code):
 		_fail("Could not begin the name-only rejection probe")
 		return
 	if not await _wait_for(func(): return rejection_seen, 2000):
@@ -144,7 +145,7 @@ func _run_reconnect() -> void:
 	NetworkManager._reconnect_token = "0".repeat(64)
 	NetworkManager._token_endpoint = endpoint
 	NetworkManager._token_room_code = target_room_code
-	if not NetworkManager.join_room(endpoint, target_room_code):
+	if not NetworkManager.join_room(target_room_code):
 		_fail("Could not begin the wrong-token rejection probe")
 		return
 	if not await _wait_for(func(): return rejection_seen, 2000):
@@ -156,7 +157,7 @@ func _run_reconnect() -> void:
 	NetworkManager._reconnect_token = saved_token
 	NetworkManager._token_endpoint = endpoint
 	NetworkManager._token_room_code = target_room_code
-	if not NetworkManager.join_room(endpoint, target_room_code):
+	if not NetworkManager.join_room(target_room_code):
 		_fail("Could not begin valid-token recovery")
 		return
 	if not await _wait_for(func(): return resumed, 3000):

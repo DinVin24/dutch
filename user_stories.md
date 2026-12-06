@@ -165,5 +165,5 @@
 - [/] As a maintainer, I want one NixOS VPS running Godot behind Nginx with managed certificates, so I can explain and operate multiplayer without a signaling platform or native transport plugin. [KAN-56]
   * Godot is loopback-only, HTTP/HTTPS are public, SSH policy survives, and no broad game UDP range is added.
   * Old clients must be rebuilt. Real domain/DNS, public certificate verification and production activation remain operator steps.
-- [/] As a player, I want to create or join a dedicated-server match using a short room code with a readable lobby layout across window sizes, while keeping server URLs separate and reconnect tokens room-scoped.
+- [/] As a player, I want to create or join a dedicated-server match using a short room code with a readable lobby layout across window sizes, while connecting automatically to maestriisigma.ro and keeping reconnect tokens room-scoped.
   * Server hosts multiple isolated rooms concurrently; room codes gate waiting-room entry only, whereas active-match recovery requires the room-scoped secret token.

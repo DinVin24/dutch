@@ -4,7 +4,6 @@ extends Control
 @onready var active_lobby_panel = $LeftMargin/VBox/ActiveLobbyPanel
 @onready var name_edit = $LeftMargin/VBox/SetupPanel/HBoxName/NameEdit
 @onready var code_edit = $LeftMargin/VBox/SetupPanel/HBoxConnection/CodeEdit
-@onready var server_edit = $LeftMargin/VBox/SetupPanel/HBoxServer/ServerEdit
 @onready var status_label = $LeftMargin/VBox/SetupPanel/StatusLabel
 @onready var item_list = $LeftMargin/VBox/ActiveLobbyPanel/HBoxContainer/PlayersList/ItemList
 @onready var room_code_label = $LeftMargin/VBox/ActiveLobbyPanel/HBoxRoomCode/RoomCodeLabel
@@ -60,7 +59,6 @@ func _ready():
 	var saved_name := SettingsManager.get_player_name()
 	if saved_name != "":
 		name_edit.text = saved_name
-	server_edit.text = SettingsManager.get_server_url()
 	var saved_code := SettingsManager.get_last_room_code()
 	if NetworkManager.is_valid_room_code(saved_code) and not NetworkManager.is_valid_endpoint(saved_code):
 		code_edit.text = NetworkManager.normalize_room_code(saved_code)
@@ -146,15 +144,7 @@ func _validate_common_inputs() -> Dictionary:
 		_set_status("Enter a username.")
 		name_edit.grab_focus()
 		return {}
-	var server_url := str(server_edit.text).strip_edges()
-	if server_url == "":
-		server_url = SettingsManager.DEFAULT_SERVER_URL
-		server_edit.text = server_url
-	if not NetworkManager.is_valid_endpoint(server_url):
-		_set_status("Enter a wss:// server URL (or ws://127.0.0.1:9080 for local testing).")
-		server_edit.grab_focus()
-		return {}
-	return {"name": player_name, "server": server_url}
+	return {"name": player_name}
 
 func _on_create_room_pressed():
 	_play_click()
@@ -162,12 +152,11 @@ func _on_create_room_pressed():
 	if inputs.is_empty():
 		return
 	var player_name: String = inputs["name"]
-	var server_url: String = inputs["server"]
 	NetworkManager.mp_log("ui.lobby", "create room pressed", {"name": player_name})
 	SettingsManager.set_player_name(player_name)
 	NetworkManager.set_local_player_name(player_name)
-	_set_status("Connecting to %s to create a room..." % server_url)
-	NetworkManager.create_room(server_url)
+	_set_status("Creating a room...")
+	NetworkManager.create_room()
 
 func _on_join_pressed():
 	_play_click()
@@ -182,12 +171,11 @@ func _on_join_pressed():
 		code_edit.grab_focus()
 		return
 	var player_name: String = inputs["name"]
-	var server_url: String = inputs["server"]
 	NetworkManager.mp_log("ui.lobby", "join room pressed", {"name": player_name, "code": normalized_code})
 	SettingsManager.set_player_name(player_name)
 	NetworkManager.set_local_player_name(player_name)
-	_set_status("Joining room %s on %s..." % [normalized_code, server_url])
-	NetworkManager.join_room(server_url, normalized_code)
+	_set_status("Joining room %s..." % normalized_code)
+	NetworkManager.join_room(normalized_code)
 
 func _on_room_joined(joined_code: String) -> void:
 	code_edit.text = joined_code
@@ -250,7 +238,7 @@ func _on_game_started():
 
 func _on_server_disconnected():
 	NetworkManager.mp_log("ui.lobby", "server_disconnected signal", {})
-	var last_code := NetworkManager.get_room_code()
+	var last_code := SettingsManager.get_last_room_code()
 	setup_panel.show()
 	active_lobby_panel.hide()
 	if not last_code.is_empty():

@@ -53,7 +53,8 @@ func _run() -> void:
 	_check(not NetworkManager.is_valid_room_code("ab"), "Short room code is rejected")
 
 	client_network = _make_client("TokenClient", "Token owner")
-	_check(client_network.create_room(endpoint), "Client 1 begins room creation")
+	client_network._test_endpoint = endpoint
+	_check(client_network.create_room(), "Client 1 begins room creation")
 	await _wait_for(func() -> bool: return not client_network.room_code.is_empty())
 	var room_code: String = client_network.room_code
 	_check(NetworkManager.is_valid_room_code(room_code) and NetworkManager.rooms.has(room_code), "Authority created isolated room with valid code")
@@ -105,7 +106,8 @@ func _run() -> void:
 
 	# Second client creates a second isolated room; Room A's token cannot access Room B.
 	client_two = _make_client("SecondClient", "OtherOwner")
-	_check(client_two.create_room(endpoint), "Client 2 begins creating separate room")
+	client_two._test_endpoint = endpoint
+	_check(client_two.create_room(), "Client 2 begins creating separate room")
 	await _wait_for(func() -> bool: return not client_two.room_code.is_empty())
 	var room_code_b: String = client_two.room_code
 	_check(room_code_b != room_code and NetworkManager.rooms.has(room_code_b), "Second room receives distinct code")
@@ -117,7 +119,7 @@ func _run() -> void:
 	client_two.leave_game()
 	await _wait_for(func() -> bool: return not NetworkManager.rooms.has(room_code_b))
 	_check(not NetworkManager.rooms.has(room_code_b), "Empty waiting room is cleaned up without stopping server")
-	client_two.join_room(endpoint, "ZZZZZZ")
+	client_two.join_room("ZZZZZZ")
 	await _wait_for(func() -> bool: return not last_client_error.is_empty())
 	_check("not found" in last_client_error, "Unknown room code produces clear error: %s" % last_client_error)
 

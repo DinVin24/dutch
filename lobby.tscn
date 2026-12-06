@@ -137,26 +137,6 @@ text = "JOIN_ROOM"
 flat = true
 alignment = 0
 
-[node name="HBoxServer" type="HBoxContainer" parent="LeftMargin/VBox/SetupPanel"]
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_constants/separation = 12
-
-[node name="ServerLabel" type="Label" parent="LeftMargin/VBox/SetupPanel/HBoxServer"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.7, 0.8, 0.95, 1)
-theme_override_font_sizes/font_size = 16
-text = "SERVER"
-
-[node name="ServerEdit" type="LineEdit" parent="LeftMargin/VBox/SetupPanel/HBoxServer"]
-custom_minimum_size = Vector2(180, 0)
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.9, 0.95, 1, 1)
-theme_override_colors/caret_color = Color(1, 1, 1, 1)
-theme_override_colors/placeholder_color = Color(0.7, 0.75, 0.85, 1)
-placeholder_text = "wss://maestriisigma.ro"
-
 [node name="StatsLabel" type="Label" parent="LeftMargin/VBox/SetupPanel"]
 layout_mode = 2
 size_flags_horizontal = 3

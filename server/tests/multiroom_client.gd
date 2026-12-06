@@ -42,6 +42,7 @@ func _ready() -> void:
 			expected_substr = arg.trim_prefix("--expect=")
 
 	deadline_msec = Time.get_ticks_msec() + 45000
+	NetworkManager._test_endpoint = server_url
 	NetworkManager.set_local_player_name(username)
 	NetworkManager.lobby_error.connect(_on_lobby_error)
 	NetworkManager.server_disconnected.connect(_on_server_disconnected)
@@ -50,20 +51,20 @@ func _ready() -> void:
 	GameManager.player_emoted.connect(_on_emote)
 
 	if role in ["room_a_leader", "room_b_leader", "room_c_leader"]:
-		if not NetworkManager.create_room(server_url):
+		if not NetworkManager.create_room():
 			_fail("Could not create room")
 	elif role == "probe_bogus_token":
 		NetworkManager._reconnect_token = "f".repeat(64)
 		NetworkManager._token_endpoint = server_url
 		NetworkManager._token_room_code = NetworkManager.normalize_room_code(room_code)
-		if not NetworkManager.join_room(server_url, room_code):
+		if not NetworkManager.join_room(room_code):
 			_fail("Could not start bogus-token probe")
 	elif role.begins_with("probe_"):
 		NetworkManager.forget_reconnect_token()
-		if not NetworkManager.join_room(server_url, room_code):
+		if not NetworkManager.join_room(room_code):
 			_fail("Could not start error probe")
 	else:
-		if not NetworkManager.join_room(server_url, room_code):
+		if not NetworkManager.join_room(room_code):
 			_fail("Could not join room")
 
 func _process(_delta: float) -> void:

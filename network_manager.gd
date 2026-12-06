@@ -20,6 +20,8 @@ signal play_again_votes_updated(voted_count: int, total_humans: int)
 
 var play_again_votes: Array = []
 var multiplayer_peer: WebSocketMultiplayerPeer = null
+# Internal test seam: release clients always use the managed production service.
+var _test_endpoint: String = ""
 var server_endpoint: String = ""
 var room_code: String = ""
 var is_connecting: bool = false
@@ -107,25 +109,25 @@ func is_valid_endpoint(endpoint: String) -> bool:
 	expression.compile("^ws://(?:127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^\\s#?]*)?$")
 	return expression.search(endpoint) != null
 
-func create_room(endpoint: String) -> bool:
-	endpoint = endpoint.strip_edges()
-	if not is_valid_endpoint(endpoint):
-		_emit_lobby_error("Enter a wss:// server URL. Local tests may use ws://127.0.0.1:9080.")
-		return false
+func _client_endpoint() -> String:
+	if OS.is_debug_build() and not _test_endpoint.is_empty():
+		# Test infrastructure can only redirect to literal loopback, never another host.
+		if _test_endpoint.begins_with("ws://") and is_valid_endpoint(_test_endpoint):
+			return _test_endpoint
+	return SettingsManager.DEFAULT_SERVER_URL
+
+func create_room() -> bool:
+	var endpoint := _client_endpoint()
 	leave_game()
 	forget_reconnect_token()
 	_last_rejection_reason = ""
 	_pending_join_mode = "create"
 	_pending_room_code = ""
 	server_endpoint = endpoint
-	SettingsManager.set_server_url(endpoint)
 	return _connect_client(endpoint)
 
-func join_room(endpoint: String, target_code: String) -> bool:
-	endpoint = endpoint.strip_edges()
-	if not is_valid_endpoint(endpoint):
-		_emit_lobby_error("Enter a wss:// server URL. Local tests may use ws://127.0.0.1:9080.")
-		return false
+func join_room(target_code: String) -> bool:
+	var endpoint := _client_endpoint()
 	var normalized_code := normalize_room_code(target_code)
 	if not is_valid_room_code(normalized_code):
 		_emit_lobby_error("Enter a valid room code (4-12 letters or numbers).")
@@ -140,7 +142,6 @@ func join_room(endpoint: String, target_code: String) -> bool:
 	_pending_room_code = normalized_code
 	server_endpoint = endpoint
 	room_code = normalized_code
-	SettingsManager.set_server_url(endpoint)
 	SettingsManager.set_last_room_code(normalized_code)
 	return _connect_client(endpoint)
 
@@ -258,7 +259,7 @@ func _on_connected_ok() -> void:
 
 func _on_connected_fail() -> void:
 	leave_game()
-	_emit_lobby_error("WebSocket connection failed. Check the server URL and certificate.")
+	_emit_lobby_error("Cannot reach the game service. Please try again shortly.")
 
 func _on_server_disconnected() -> void:
 	var rejection := _last_rejection_reason
