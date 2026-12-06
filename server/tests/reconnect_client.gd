@@ -5,6 +5,8 @@ extends Node
 enum Phase { INITIAL, WAITING, NAME_ONLY, WRONG_TOKEN, REJOIN, FINISHING }
 var phase: Phase = Phase.INITIAL
 var endpoint: String = ""
+var target_room_code: String = ""
+var code_file: String = ""
 var role: String = "owner"
 var username: String = "ReconnectOwner"
 var deadline_msec: int = 0
@@ -24,6 +26,10 @@ func _ready() -> void:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--room="):
 			endpoint = argument.trim_prefix("--room=")
+		elif argument.begins_with("--code="):
+			target_room_code = argument.trim_prefix("--code=")
+		elif argument.begins_with("--code-file="):
+			code_file = argument.trim_prefix("--code-file=")
 		elif argument.begins_with("--role="):
 			role = argument.trim_prefix("--role=")
 	username = "ReconnectOwner" if role == "owner" else "ReconnectBuddy"
@@ -31,9 +37,21 @@ func _ready() -> void:
 	NetworkManager.set_local_player_name(username)
 	NetworkManager.lobby_error.connect(_on_connection_error)
 	NetworkManager.server_disconnected.connect(_on_disconnected)
+	NetworkManager.room_joined.connect(func(joined_code: String) -> void:
+		target_room_code = joined_code
+		if not code_file.is_empty():
+			var f := FileAccess.open(code_file, FileAccess.WRITE)
+			if f != null:
+				f.store_string(joined_code)
+				f.close()
+	)
 	GameManager.multiplayer_sync_applied.connect(_on_snapshot)
-	if endpoint.is_empty() or role not in ["owner", "buddy"] or not NetworkManager.join_game(endpoint):
-		_fail("Invalid test endpoint/role or failed connection setup")
+	if endpoint.is_empty() or role not in ["owner", "buddy"]:
+		_fail("Invalid test endpoint/role")
+		return
+	var started: bool = NetworkManager.create_room(endpoint) if role == "buddy" else NetworkManager.join_room(endpoint, target_room_code)
+	if not started:
+		_fail("Failed connection setup")
 
 func _process(_delta: float) -> void:
 	if phase != Phase.FINISHING and Time.get_ticks_msec() >= deadline_msec:
@@ -113,7 +131,7 @@ func _run_reconnect() -> void:
 	phase = Phase.NAME_ONLY
 	rejection_seen = false
 	NetworkManager._reconnect_token = ""
-	if not NetworkManager.join_game(endpoint):
+	if not NetworkManager.join_room(endpoint, target_room_code):
 		_fail("Could not begin the name-only rejection probe")
 		return
 	if not await _wait_for(func(): return rejection_seen, 2000):
@@ -124,7 +142,9 @@ func _run_reconnect() -> void:
 	phase = Phase.WRONG_TOKEN
 	rejection_seen = false
 	NetworkManager._reconnect_token = "0".repeat(64)
-	if not NetworkManager.join_game(endpoint):
+	NetworkManager._token_endpoint = endpoint
+	NetworkManager._token_room_code = target_room_code
+	if not NetworkManager.join_room(endpoint, target_room_code):
 		_fail("Could not begin the wrong-token rejection probe")
 		return
 	if not await _wait_for(func(): return rejection_seen, 2000):
@@ -134,7 +154,9 @@ func _run_reconnect() -> void:
 		return
 	phase = Phase.REJOIN
 	NetworkManager._reconnect_token = saved_token
-	if not NetworkManager.join_game(endpoint):
+	NetworkManager._token_endpoint = endpoint
+	NetworkManager._token_room_code = target_room_code
+	if not NetworkManager.join_room(endpoint, target_room_code):
 		_fail("Could not begin valid-token recovery")
 		return
 	if not await _wait_for(func(): return resumed, 3000):

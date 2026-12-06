@@ -15,13 +15,15 @@ def run(godot: str, project: Path) -> None:
     processes = []
     streams = []
 
-    def launch(name, scene=None, role=None):
+    def launch(name, scene=None, role=None, extra_args=None):
         output_path = logs / f"{name}.log"
         output = output_path.open("w")
         streams.append(output)
         command = [godot, "--headless", "--path", str(project)]
         if scene:
             command.extend([scene, "--", f"--room=ws://127.0.0.1:{port}", f"--role={role}"])
+            if extra_args:
+                command.extend(extra_args)
         env = dict(os.environ, DUTCH_PORT=str(port), DUTCH_MIN_PLAYERS="2", DUTCH_START_DELAY="1")
         process = subprocess.Popen(command, env=env, stdout=output, stderr=subprocess.STDOUT)
         processes.append(process)
@@ -34,8 +36,15 @@ def run(godot: str, project: Path) -> None:
             if server.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError(f"Authority failed to start: {server_log.read_text()}")
             time.sleep(.05)
-        buddy, buddy_log = launch("buddy", "res://server/tests/reconnect_client.tscn", "buddy")
-        owner, owner_log = launch("owner", "res://server/tests/reconnect_client.tscn", "owner")
+        code_file = logs / "reconnect.code"
+        buddy, buddy_log = launch("buddy", "res://server/tests/reconnect_client.tscn", "buddy", [f"--code-file={code_file}"])
+        code_deadline = time.monotonic() + 10
+        while not code_file.exists() or not code_file.read_text().strip():
+            if buddy.poll() is not None or time.monotonic() > code_deadline:
+                raise RuntimeError(f"Buddy failed to create room: {buddy_log.read_text()}")
+            time.sleep(.05)
+        room_code = code_file.read_text().strip()
+        owner, owner_log = launch("owner", "res://server/tests/reconnect_client.tscn", "owner", [f"--code={room_code}"])
         try:
             code = owner.wait(timeout=25)
         except subprocess.TimeoutExpired as error:

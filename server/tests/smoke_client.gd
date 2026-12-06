@@ -23,11 +23,20 @@ var finishing: bool = false
 var test_exit_code: int = 0
 
 func _ready() -> void:
-	var room := OS.get_environment("DUTCH_TEST_ROOM")
+	var server_url := OS.get_environment("DUTCH_TEST_ROOM")
 	var username := OS.get_environment("DUTCH_TEST_NAME")
+	var room_code := OS.get_environment("DUTCH_TEST_CODE")
+	var mode := "join"
+	var code_file := ""
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--room="):
-			room = argument.trim_prefix("--room=")
+			server_url = argument.trim_prefix("--room=")
+		elif argument.begins_with("--code="):
+			room_code = argument.trim_prefix("--code=")
+		elif argument == "--create":
+			mode = "create"
+		elif argument.begins_with("--code-file="):
+			code_file = argument.trim_prefix("--code-file=")
 		elif argument.begins_with("--name="):
 			username = argument.trim_prefix("--name=")
 		elif argument.begins_with("--players="):
@@ -36,17 +45,26 @@ func _ready() -> void:
 				_fail("--players must be 2, 3, or 4")
 				return
 			expected_players = int(requested_players)
-	if room.is_empty() or username.is_empty():
-		_fail("DUTCH_TEST_ROOM and DUTCH_TEST_NAME are required")
+	if server_url.is_empty() or username.is_empty() or (mode == "join" and room_code.is_empty()):
+		_fail("Server URL, username, and --create or --code are required")
 		return
 	NetworkManager.set_local_player_name(username)
 	NetworkManager.lobby_error.connect(_fail)
 	NetworkManager.server_disconnected.connect(func(): _fail("Server disconnected"))
+	NetworkManager.room_joined.connect(func(joined_code: String) -> void:
+		print("DUTCH_TEST_ROOM_CODE=%s" % joined_code)
+		if not code_file.is_empty():
+			var f := FileAccess.open(code_file, FileAccess.WRITE)
+			if f != null:
+				f.store_string(joined_code)
+				f.close()
+	)
 	multiplayer.connected_to_server.connect(_probe_before_match)
 	GameManager.multiplayer_sync_applied.connect(_on_snapshot)
 	deadline_msec = Time.get_ticks_msec() + 90000
-	if not NetworkManager.join_game(room):
-		_fail("Could not begin joining room")
+	var ok: bool = NetworkManager.create_room(server_url) if mode == "create" else NetworkManager.join_room(server_url, room_code)
+	if not ok:
+		_fail("Could not begin room %s" % mode)
 
 func _process(_delta: float) -> void:
 	if finishing:

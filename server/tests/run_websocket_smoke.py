@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from run_websocket_reconnect import run as run_reconnect
+from run_multiroom_isolation import run as run_multiroom
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--godot", required=True)
@@ -36,11 +37,40 @@ for count in (2, 4):
                 raise RuntimeError(f"Authority failed to start: {server_log.read_text()}")
             time.sleep(.1)
         clients = []
-        for seat in range(count):
+        code_file = logs / f"room-{count}.code"
+        creator_log = logs / f"client-{count}-0.log"
+        creator_output = creator_log.open("w")
+        streams.append(creator_output)
+        creator = subprocess.Popen(
+            [
+                args.godot, "--headless", "--path", str(args.project),
+                "res://server/tests/smoke_client.tscn", "--",
+                f"--room=ws://127.0.0.1:{port}", "--create", f"--code-file={code_file}",
+                "--name=Smoke0", f"--players={count}",
+            ],
+            stdout=creator_output, stderr=subprocess.STDOUT,
+        )
+        clients.append((creator, creator_log))
+        processes.append(creator)
+        code_deadline = time.monotonic() + 15
+        while not code_file.exists() or not code_file.read_text().strip():
+            if creator.poll() is not None or time.monotonic() > code_deadline:
+                raise RuntimeError(f"Creator failed to obtain room code: {creator_log.read_text()}")
+            time.sleep(0.05)
+        room_code = code_file.read_text().strip()
+        for seat in range(1, count):
             client_log = logs / f"client-{count}-{seat}.log"
             output = client_log.open("w")
             streams.append(output)
-            client = subprocess.Popen([args.godot, "--headless", "--path", str(args.project), "res://server/tests/smoke_client.tscn", "--", f"--room=ws://127.0.0.1:{port}", f"--name=Smoke{seat}", f"--players={count}"], stdout=output, stderr=subprocess.STDOUT)
+            client = subprocess.Popen(
+                [
+                    args.godot, "--headless", "--path", str(args.project),
+                    "res://server/tests/smoke_client.tscn", "--",
+                    f"--room=ws://127.0.0.1:{port}", f"--code={room_code}",
+                    f"--name=Smoke{seat}", f"--players={count}",
+                ],
+                stdout=output, stderr=subprocess.STDOUT,
+            )
             clients.append((client, client_log))
             processes.append(client)
         for client, client_log in clients:
@@ -67,3 +97,5 @@ for count in (2, 4):
 
 # Exercise recovery through the real match/registration path after turn-flow tests.
 run_reconnect(args.godot, args.project)
+# Exercise concurrent rooms, room isolation, capacity/errors, and rematch on one server.
+run_multiroom(args.godot, args.project)
