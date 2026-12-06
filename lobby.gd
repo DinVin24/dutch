@@ -8,7 +8,6 @@ extends Control
 @onready var item_list = $LeftMargin/VBox/ActiveLobbyPanel/HBoxContainer/PlayersList/ItemList
 @onready var room_code_label = $LeftMargin/VBox/ActiveLobbyPanel/HBoxRoomCode/RoomCodeLabel
 @onready var copy_code_button = $LeftMargin/VBox/ActiveLobbyPanel/HBoxRoomCode/CopyCodeButton
-@onready var server_status_label = $LeftMargin/VBox/ActiveLobbyPanel/ServerStatusLabel
 @onready var start_button = $LeftMargin/VBox/ActiveLobbyPanel/StartButton
 @onready var start_hint_label = $LeftMargin/VBox/ActiveLobbyPanel/StartHintLabel
 @onready var settings_container = $LeftMargin/VBox/ActiveLobbyPanel/HBoxContainer/Settings
@@ -96,7 +95,6 @@ func _apply_responsive_layout() -> void:
 		elif node is Button:
 			node.add_theme_font_size_override("font_size", ResponsiveUI.scaled_font(22 if narrow else 28))
 	room_code_label.add_theme_font_size_override("font_size", ResponsiveUI.scaled_font(24))
-	server_status_label.add_theme_font_size_override("font_size", ResponsiveUI.scaled_font(16))
 	start_hint_label.add_theme_font_size_override("font_size", ResponsiveUI.scaled_font(15))
 	$LeftMargin/VBox/BackButton.add_theme_font_size_override("font_size", ResponsiveUI.scaled_font(24))
 
@@ -186,7 +184,6 @@ func _transition_to_lobby(joined_code: String):
 	active_lobby_panel.show()
 	_clear_status()
 	room_code_label.text = "Room Code: %s" % joined_code
-	server_status_label.text = "Server: %s (Connected)" % NetworkManager.get_server_endpoint()
 	copy_code_button.show()
 	start_button.hide()
 	start_hint_label.show()

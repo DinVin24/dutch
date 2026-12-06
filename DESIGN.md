@@ -285,20 +285,18 @@ flowchart TB
         S1["Title"]
         S2["Name row<br/>label + name input"]
         S3["Connection row<br/>CREATE_ROOM // room code input + JOIN_ROOM"]
-        S3b["Managed service<br/>Automatic connection to wss://maestriisigma.ro"]
         S4["Stats + wrapped status/error label"]
         S5["Back button"]
-        S1 --> S2 --> S3 --> S3b --> S4 --> S5
+        S1 --> S2 --> S3 --> S4 --> S5
     end
 
     subgraph ActivePanel["ActiveLobbyPanel wireframe"]
         direction TB
         A1["Header row<br/>Room Code label (expanded) + COPY_CODE button"]
-        A1b["Server status row<br/>wrapped Server URL + connection state"]
         A2["Connected players list"]
         A3["Wrapped start hint with shareable room code"]
         A5["Back button"]
-        A1 --> A1b --> A2 --> A3 --> A5
+        A1 --> A2 --> A3 --> A5
     end
 
     SetupState --> SetupPanel

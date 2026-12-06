@@ -683,3 +683,25 @@ authorities. The second import had no ERROR or SCRIPT ERROR lines. Logs are in
 for all four changed runners and `git diff --check` passed. This confirms the
 existing default loopback mode still works alongside the new explicit live mode;
 it does not substitute for the final pushed head's Linux CI/export results.
+
+
+## Lead-requested PR and lobby cleanup — 2026-12-06
+
+The Lead explicitly requested closing superseded PRs #78/#79 and removing the
+draft state from #80. GitHub confirmed both old PRs CLOSED and #80 ready for
+review. Their source branches were retained; no merge was performed.
+
+Removed ServerStatusLabel from lobby.tscn and all corresponding lobby.gd
+bindings, font setup and text assignments. The player lobby now shows the
+roster, room code/copy and start guidance, with no server address or server
+connection-status row. The fixed connection destination remains internal.
+The existing UI regression now rejects the removed debug node and still checks
+room-code width. DESIGN.md reflects the actual player-facing layout.
+
+Validation: the rendered live WSS lobby/game flow passed for both native clients
+at 1280x720 and 640x720, including room create/join, loading, private peeks and
+full turns. Logs and screenshots are in temporary folder
+`dutch-lobby-flow-t1q1nli6`; the narrow lobby screenshot was inspected and shows
+no server address/status. `git diff --check` passed. This client UI change does
+not alter network RPCs or the deployed server package. PR CI produces the new
+client exports; earlier downloaded builds retain their original UI.

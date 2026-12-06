@@ -59,8 +59,11 @@ func _run() -> void:
 		return
 	await get_tree().process_frame
 	await get_tree().process_frame
-	if lobby.room_code_label.size.x < 100 or lobby.server_status_label.size.x < 200:
-		_fail("Connected lobby labels collapsed to a narrow column")
+	if lobby.room_code_label.size.x < 100:
+		_fail("Room-code label collapsed to a narrow column")
+		return
+	if lobby.has_node("LeftMargin/VBox/ActiveLobbyPanel/ServerStatusLabel"):
+		_fail("Lobby exposes server debug information")
 		return
 	if not screenshot.is_empty() and DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
